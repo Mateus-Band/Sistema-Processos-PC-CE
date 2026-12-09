@@ -38,6 +38,8 @@ def _criar_pdf_capa_suite(
     p1.insert_text((395, 286), nivel_acesso, fontsize=10)
     p1.insert_text((395, 320), "Nível de prioridade", fontsize=10)
     p1.insert_text((395, 336), prioridade, fontsize=10)
+    p1.insert_text((395, 370), "Prazo", fontsize=10)
+    p1.insert_text((395, 386), "30/12/2026 (15 dias)", fontsize=10)
 
     p1.insert_text((65, 420), "Situação atual em 02/12/2026 às 13:13", fontsize=10)
     p1.insert_text((65, 435), "Em análise", fontsize=10)
@@ -47,7 +49,11 @@ def _criar_pdf_capa_suite(
     p2 = doc.new_page(width=595, height=842)
     p2.insert_text((65, 45), f"NUP {nup} p.002", fontsize=9)
     p2.insert_text((65, 110), "Ref. ao NUP nº 10051.000001/2024-00", fontsize=10)
-    p2.insert_text((65, 140), "Requerimento referente à readaptação funcional.", fontsize=10)
+    p2.insert_text(
+        (65, 140),
+        "Trata-se de expediente oriundo da DECOR solicitando remoção de servidor para readaptação funcional.",
+        fontsize=10,
+    )
 
     data = doc.tobytes()
     doc.close()
@@ -105,6 +111,8 @@ def test_extrair_capa_suite_duas_colunas_e_kerning():
     assert "GABINETE DO DELEGADO GERAL" in dados.unidade_atual
     assert dados.nivel_acesso == "Restrito"
     assert dados.prioridade_sugerida == "URGENTE"
+    assert dados.prazo_sugerido == "2026-12-30"
+    assert dados.trecho_sugerido.startswith("Trata-se de expediente oriundo da DECOR")
     assert dados.situacao_suite == "Em análise"
     assert "18/11/2026" in dados.data_abertura_suite
     assert dados.usou_ocr is False

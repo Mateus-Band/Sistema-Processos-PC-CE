@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Etiquetas — PCCE • GABDG{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Gestão de Etiquetas de Catalogação</h1>
+  <a href="/triagem" class="btn btn-secondary">Voltar à Triagem</a>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h2>Nova Etiqueta</h2>
+    <p class="muted text-sm">As etiquetas facilitam a catalogação na triagem e os filtros de busca do gabinete.</p>
+    <form method="post" action="/admin/etiquetas">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="form-grid">
+        <div class="full">
+          <label for="et_nome">Nome da etiqueta</label>
+          <input type="text" id="et_nome" name="nome" required minlength="2" placeholder="Ex: Precatório / RPV, Convênio...">
+        </div>
+        <div>
+          <label for="et_cor">Cor</label>
+          <select id="et_cor" name="cor">
+            {% for hex_cor, nome_cor in cores_etiquetas %}
+            <option value="{{ hex_cor }}">{{ nome_cor }} ({{ hex_cor }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="et_ordem">Ordem de exibição</label>
+          <input type="text" id="et_ordem" name="ordem" value="100" pattern="[0-9]+">
+        </div>
+      </div>
+      <div style="margin-top:12px;">
+        <button type="submit" class="btn">Criar Etiqueta</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Etiquetas Cadastradas ({{ etiquetas|length }})</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Etiqueta / Edição</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for et in etiquetas %}
+        <tr>
+          <td>
+            <form method="post" action="/admin/etiquetas/{{ et.id }}/editar" class="btn-row">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <span class="tag-chip-preview" style="--tag-color: {{ et.cor }};">{{ et.nome }}</span>
+              <input
+                type="text"
+                name="nome"
+                value="{{ et.nome }}"
+                required
+                minlength="2"
+                style="width:180px;padding:4px 8px;"
+                {% if et.sistema == 1 %}readonly title="Etiqueta de sistema protegida"{% endif %}
+              >
+              <select name="cor" style="width:auto;padding:4px 6px;font-size:12px;">
+                {% for hex_cor, nome_cor in cores_etiquetas %}
+                <option value="{{ hex_cor }}" {% if et.cor == hex_cor %}selected{% endif %}>{{ nome_cor }}</option>
+                {% endfor %}
+              </select>
+              <input type="text" name="ordem" value="{{ et.ordem }}" style="width:58px;padding:4px 6px;" title="Ordem">
+              <button type="submit" class="btn btn-secondary btn-sm">Salvar</button>
+            </form>
+          </td>
+          <td>
+            {% if et.sistema == 1 %}
+              <span class="badge badge-info">Sistema (fixa)</span>
+            {% else %}
+              <form method="post" action="/admin/etiquetas/{{ et.id }}/ativo" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="ativo" value="{{ 0 if et.ativo else 1 }}">
+                {% if et.ativo %}
+                  <span class="badge badge-ok">Ativa</span>
+                  <button type="submit" class="btn btn-danger btn-sm">Desativar</button>
+                {% else %}
+                  <span class="badge badge-normal">Inativa</span>
+                  <button type="submit" class="btn btn-ok btn-sm">Reativar</button>
+                {% endif %}
+              </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

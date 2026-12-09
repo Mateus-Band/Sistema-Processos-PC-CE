@@ -66,6 +66,9 @@ CREATE TABLE IF NOT EXISTS processos (
     nup TEXT NOT NULL UNIQUE,
     nup_digitos TEXT NOT NULL DEFAULT '',
     assunto TEXT NOT NULL DEFAULT '',
+    resumo_gabinete TEXT NOT NULL DEFAULT '',
+    etiqueta_outros_texto TEXT NOT NULL DEFAULT '',
+    trecho_sugerido TEXT NOT NULL DEFAULT '',
     categoria_interna TEXT NOT NULL DEFAULT '',
     interessado TEXT NOT NULL DEFAULT '',
     orgao_origem TEXT NOT NULL DEFAULT '',
@@ -127,6 +130,22 @@ CREATE TABLE IF NOT EXISTS notificacoes (
     criado_em TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS etiquetas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome TEXT NOT NULL UNIQUE,
+    cor TEXT NOT NULL DEFAULT '#1d4ed8',
+    sistema INTEGER NOT NULL DEFAULT 0,
+    ativo INTEGER NOT NULL DEFAULT 1,
+    ordem INTEGER NOT NULL DEFAULT 100,
+    criado_em TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS processo_etiquetas (
+    processo_id INTEGER NOT NULL REFERENCES processos(id) ON DELETE CASCADE,
+    etiqueta_id INTEGER NOT NULL REFERENCES etiquetas(id) ON DELETE CASCADE,
+    PRIMARY KEY (processo_id, etiqueta_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_sessoes_expira ON sessoes(expira_em);
 CREATE INDEX IF NOT EXISTS idx_processos_status ON processos(status);
 CREATE INDEX IF NOT EXISTS idx_processos_responsavel ON processos(responsavel_id, status);
@@ -134,13 +153,16 @@ CREATE INDEX IF NOT EXISTS idx_processos_prioridade_prazo ON processos(prioridad
 CREATE INDEX IF NOT EXISTS idx_processos_nup_digitos ON processos(nup_digitos);
 CREATE INDEX IF NOT EXISTS idx_auditoria_processo ON auditoria(processo_id, criado_em DESC);
 CREATE INDEX IF NOT EXISTS idx_notificacoes_usuario ON notificacoes(usuario_id, lida, criado_em DESC);
+CREATE INDEX IF NOT EXISTS idx_proc_etiquetas_etiqueta ON processo_etiquetas(etiqueta_id);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS processos_fts USING fts5(
     nup,
     nup_digitos,
+    resumo_gabinete,
+    etiquetas,
+    interessado,
     assunto,
     categoria_interna,
-    interessado,
     orgao_origem,
     observacoes,
     texto_extraido,
@@ -148,10 +170,85 @@ CREATE VIRTUAL TABLE IF NOT EXISTS processos_fts USING fts5(
 );
 """
 
+ETIQUETAS_PADRAO: tuple[tuple[str, str, int, int], ...] = (
+    ("Judicial / MP", "#b91c1c", 0, 10),
+    ("Pessoal / Remoção", "#1d4ed8", 0, 20),
+    ("Readaptação / Saúde", "#7c3aed", 0, 30),
+    ("Férias / Licença", "#0f766e", 0, 40),
+    ("Contrato / Licitação", "#b45309", 0, 50),
+    ("Corregedoria / PAD", "#991b1b", 0, 60),
+    ("Ofício Externo", "#334155", 0, 70),
+    ("Outros", "#475569", 1, 999),
+)
+
+
+def _colunas_tabela(conn: sqlite3.Connection, tabela: str) -> set[str]:
+    return {str(r[1]) for r in conn.execute(f"PRAGMA table_info({tabela})").fetchall()}
+
+
+def _garantir_etiquetas_padrao(conn: sqlite3.Connection) -> None:
+    agora = agora_iso()
+    total = int(conn.execute("SELECT COUNT(*) FROM etiquetas").fetchone()[0])
+    if total == 0:
+        for nome, cor, sistema, ordem in ETIQUETAS_PADRAO:
+            conn.execute(
+                """
+                INSERT INTO etiquetas (nome, cor, sistema, ativo, ordem, criado_em)
+                VALUES (?, ?, ?, 1, ?, ?)
+                """,
+                (nome, cor, sistema, ordem, agora),
+            )
+    else:
+        outros = conn.execute("SELECT id FROM etiquetas WHERE lower(nome) = 'outros'").fetchone()
+        if outros is None:
+            conn.execute(
+                """
+                INSERT INTO etiquetas (nome, cor, sistema, ativo, ordem, criado_em)
+                VALUES ('Outros', '#475569', 1, 1, 999, ?)
+                """,
+                (agora,),
+            )
+        else:
+            conn.execute("UPDATE etiquetas SET sistema = 1, ativo = 1 WHERE id = ?", (outros["id"],))
+
 
 def init_db(conn: sqlite3.Connection) -> None:
-    """Cria tabelas, índices e tabela virtual FTS5."""
+    """Cria tabelas, aplica migrações não-destrutivas, garante etiquetas padrão e FTS5."""
     conn.executescript(SCHEMA_SQL)
+
+    cols_proc = _colunas_tabela(conn, "processos")
+    if "resumo_gabinete" not in cols_proc:
+        conn.execute("ALTER TABLE processos ADD COLUMN resumo_gabinete TEXT NOT NULL DEFAULT ''")
+    if "etiqueta_outros_texto" not in cols_proc:
+        conn.execute("ALTER TABLE processos ADD COLUMN etiqueta_outros_texto TEXT NOT NULL DEFAULT ''")
+    if "trecho_sugerido" not in cols_proc:
+        conn.execute("ALTER TABLE processos ADD COLUMN trecho_sugerido TEXT NOT NULL DEFAULT ''")
+
+    _garantir_etiquetas_padrao(conn)
+
+    cols_fts = _colunas_tabela(conn, "processos_fts")
+    if "resumo_gabinete" not in cols_fts or "etiquetas" not in cols_fts:
+        conn.execute("DROP TABLE IF EXISTS processos_fts")
+        conn.execute(
+            """
+            CREATE VIRTUAL TABLE processos_fts USING fts5(
+                nup,
+                nup_digitos,
+                resumo_gabinete,
+                etiquetas,
+                interessado,
+                assunto,
+                categoria_interna,
+                orgao_origem,
+                observacoes,
+                texto_extraido,
+                tokenize='unicode61 remove_diacritics 2'
+            )
+            """
+        )
+        for row_id in conn.execute("SELECT id FROM processos").fetchall():
+            sync_processo_fts(conn, int(row_id["id"]))
+
     conn.commit()
 
 
@@ -164,11 +261,12 @@ def sanitize_fts_query(query: str) -> str:
 
 
 def sync_processo_fts(conn: sqlite3.Connection, processo_id: int) -> None:
-    """Atualiza o índice FTS5 de um processo agregando suas observações registradas."""
+    """Atualiza o índice FTS5 de um processo agregando resumo, etiquetas e observações."""
     row = conn.execute(
         """
-        SELECT id, nup, nup_digitos, assunto, categoria_interna,
-               interessado, orgao_origem, observacao_atual, texto_extraido
+        SELECT id, nup, nup_digitos, resumo_gabinete, etiqueta_outros_texto,
+               assunto, categoria_interna, interessado, orgao_origem,
+               observacao_atual, texto_extraido
         FROM processos WHERE id = ?
         """,
         (processo_id,),
@@ -176,6 +274,20 @@ def sync_processo_fts(conn: sqlite3.Connection, processo_id: int) -> None:
     conn.execute("DELETE FROM processos_fts WHERE rowid = ?", (processo_id,))
     if row is None:
         return
+
+    etiq_rows = conn.execute(
+        """
+        SELECT e.nome
+        FROM processo_etiquetas pe
+        JOIN etiquetas e ON e.id = pe.etiqueta_id
+        WHERE pe.processo_id = ?
+        ORDER BY e.sistema ASC, e.ordem ASC, e.nome ASC
+        """,
+        (processo_id,),
+    ).fetchall()
+    etiquetas_txt = " | ".join(
+        parte for parte in [*(r["nome"] for r in etiq_rows), row["etiqueta_outros_texto"]] if parte
+    )
 
     obs_rows = conn.execute(
         """
@@ -192,17 +304,20 @@ def sync_processo_fts(conn: sqlite3.Connection, processo_id: int) -> None:
     conn.execute(
         """
         INSERT INTO processos_fts (
-            rowid, nup, nup_digitos, assunto, categoria_interna,
-            interessado, orgao_origem, observacoes, texto_extraido
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            rowid, nup, nup_digitos, resumo_gabinete, etiquetas,
+            interessado, assunto, categoria_interna, orgao_origem,
+            observacoes, texto_extraido
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             row["id"],
             row["nup"],
             row["nup_digitos"],
+            row["resumo_gabinete"],
+            etiquetas_txt,
+            row["interessado"],
             row["assunto"],
             row["categoria_interna"],
-            row["interessado"],
             row["orgao_origem"],
             observacoes,
             row["texto_extraido"],

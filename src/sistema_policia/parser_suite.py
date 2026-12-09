@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass
+from datetime import date
 from functools import lru_cache
 
 import pymupdf as fitz
@@ -14,6 +15,8 @@ logger = logging.getLogger(__name__)
 _NUP_FORMATADO_RE = re.compile(r"\b(\d{5})\.(\d{6})/(\d{4})-(\d{2})\b")
 _NUP_DIGITOS_RE = re.compile(r"(?<!\d)(\d{5})(\d{6})(\d{4})(\d{2})(?!\d)")
 _DATA_HORA_SUITE_RE = re.compile(r"\b(\d{2}/\d{2}/\d{4})(?:\s+(?:às|as)?\s*(\d{2}:\d{2}))?\b", re.IGNORECASE)
+_DATA_BR_RE = re.compile(r"\b(\d{2})/(\d{2})/(\d{4})\b")
+_PRAZO_TEXTO_RE = re.compile(r"\bPrazo\s*:?\s*(\d{2}/\d{2}/\d{4})\b", re.IGNORECASE)
 
 _KERNING_FIXES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bAssunt\s+o\b", re.IGNORECASE), "Assunto"),
@@ -24,6 +27,7 @@ _KERNING_FIXES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bInteressad\s+o\b", re.IGNORECASE), "Interessado"),
     (re.compile(r"\bUnidad\s+e\b", re.IGNORECASE), "Unidade"),
     (re.compile(r"\bPrioridad\s+e\b", re.IGNORECASE), "Prioridade"),
+    (re.compile(r"\bPraz\s+o\b", re.IGNORECASE), "Prazo"),
 ]
 
 _MAX_OCR_PAGES = 10
@@ -41,6 +45,8 @@ class DadosExtraidosPDF:
     unidade_atual: str = ""
     nivel_acesso: str = "Normal"
     prioridade_sugerida: str = "NORMAL"
+    prazo_sugerido: str = ""
+    trecho_sugerido: str = ""
     situacao_suite: str = ""
     data_abertura_suite: str = ""
     texto_extraido: str = ""
@@ -243,6 +249,81 @@ def _eh_capa_suite(texto_pag1: str) -> bool:
     return hits >= 2
 
 
+def _parsear_data_br_iso(texto: str) -> str:
+    if not texto:
+        return ""
+    m = _DATA_BR_RE.search(texto)
+    if not m:
+        return ""
+    dd, mm, yyyy = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    try:
+        return date(yyyy, mm, dd).isoformat()
+    except ValueError:
+        return ""
+
+
+def _limitar_trecho(texto: str, max_chars: int = 220) -> str:
+    limpo = re.sub(r"\s+", " ", texto).strip()
+    if len(limpo) <= max_chars:
+        return limpo
+    corte = limpo[:max_chars].rsplit(" ", 1)[0].strip()
+    return (corte or limpo[:max_chars]).rstrip(",.;:") + "..."
+
+
+def _extrair_trecho_sugerido(textos_paginas: list[str], origem_layout: str) -> str:
+    """Extrai um parágrafo/frase relevante inicial do documento para ajudar a triagem."""
+    if not textos_paginas:
+        return ""
+    alvo_paginas = textos_paginas[1:5] if origem_layout == "CAPA_SUITE" and len(textos_paginas) > 1 else textos_paginas[:4]
+    texto_alvo = "\n".join(alvo_paginas)
+
+    # 1. Prioriza frases clássicas de despacho ('Trata-se de ...')
+    m_trata = re.search(r"(Trata-se\s+de\s+[^\n]+(?:\n(?!\s*\n)[^\n]+){0,3})", texto_alvo, re.IGNORECASE)
+    if m_trata:
+        return _limitar_trecho(m_trata.group(1))
+
+    # 2. Procura linhas indicativas de requerimento / objeto
+    for linha in texto_alvo.splitlines():
+        limpa = _limpar_linha(linha)
+        low = limpa.lower()
+        if any(low.startswith(p) for p in ("requerimento -", "objeto:", "solicitação:", "solicitacao:", "referência:")):
+            return _limitar_trecho(limpa)
+
+    # 3. Primeiro parágrafo substancial que não seja cabeçalho/rodapé padrão
+    ignorar_prefixos = (
+        "nup ",
+        "p.",
+        "folha de ",
+        "termo de encaminhamento",
+        "pcce - polícia",
+        "polícia civil",
+        "ceará",
+        "governo do estado",
+        "rua do rosário",
+        "fone:",
+        "documento assinado",
+        "a autenticidade",
+        "https://",
+        "interessado:",
+        "assunto:",
+        "de:",
+        "para:",
+        "data:",
+        "outlook",
+    )
+    blocos = re.split(r"\n\s*\n", texto_alvo)
+    for bloco in blocos:
+        limpo = re.sub(r"\s+", " ", bloco).strip()
+        low = limpo.lower()
+        if len(limpo) < 35:
+            continue
+        if any(low.startswith(pref) for pref in ignorar_prefixos):
+            continue
+        return _limitar_trecho(limpo)
+
+    return ""
+
+
 def _parsear_capa_suite(todas: list[str], esq: list[str], dir_: list[str]) -> DadosExtraidosPDF:
     rotulos_esq = {
         "assunto",
@@ -253,7 +334,9 @@ def _parsear_capa_suite(todas: list[str], esq: list[str], dir_: list[str]) -> Da
     }
     rotulos_dir = {
         "nível de acesso",
+        "referência legal",
         "nível de prioridade",
+        "prazo",
     }
 
     mapa_esq = _extrair_por_rotulos_sequenciais(esq, rotulos_esq)
@@ -280,6 +363,7 @@ def _parsear_capa_suite(todas: list[str], esq: list[str], dir_: list[str]) -> Da
 
     nivel_acesso = _mapear_nivel_acesso(mapa_dir.get("nível de acesso", "Normal"))
     prioridade = _mapear_prioridade(mapa_dir.get("nível de prioridade", "Normal"))
+    prazo_sugerido = _parsear_data_br_iso(mapa_dir.get("prazo", ""))
 
     return DadosExtraidosPDF(
         nup=nup_fmt,
@@ -290,6 +374,7 @@ def _parsear_capa_suite(todas: list[str], esq: list[str], dir_: list[str]) -> Da
         unidade_atual=unidade_atual,
         nivel_acesso=nivel_acesso,
         prioridade_sugerida=prioridade,
+        prazo_sugerido=prazo_sugerido,
         situacao_suite=situacao_suite,
         data_abertura_suite=data_abertura,
         origem_layout="CAPA_SUITE",
@@ -318,6 +403,12 @@ def _parsear_despacho_ou_texto(linhas: list[str], texto_completo: str) -> DadosE
     orgao_origem = _buscar_campo(("de:", "origem:"))
     unidade_atual = _buscar_campo(("para:", "destino:"))
     data_doc = _buscar_campo(("data:",))
+    prazo_br = _buscar_campo(("prazo:",))
+    prazo_sugerido = _parsear_data_br_iso(prazo_br)
+    if not prazo_sugerido:
+        m_pr = _PRAZO_TEXTO_RE.search(texto_norm)
+        if m_pr:
+            prazo_sugerido = _parsear_data_br_iso(m_pr.group(1))
 
     nup_encontrado: tuple[str, str] | None = None
     for ln in linhas_norm[:15]:
@@ -346,6 +437,7 @@ def _parsear_despacho_ou_texto(linhas: list[str], texto_completo: str) -> DadosE
         unidade_atual=unidade_atual,
         nivel_acesso="Normal",
         prioridade_sugerida="NORMAL",
+        prazo_sugerido=prazo_sugerido,
         situacao_suite="",
         data_abertura_suite=data_doc,
         origem_layout=layout,
@@ -422,6 +514,13 @@ def extrair_dados_pdf_suite(pdf_bytes: bytes, filename: str = "") -> DadosExtrai
             if res_nome:
                 nup_fmt, nup_dig = res_nome
 
+        prazo_sugerido = parcial.prazo_sugerido
+        if not prazo_sugerido:
+            m_prazo_txt = _PRAZO_TEXTO_RE.search(texto_completo[:4000])
+            if m_prazo_txt:
+                prazo_sugerido = _parsear_data_br_iso(m_prazo_txt.group(1))
+        trecho_sugerido = _extrair_trecho_sugerido(textos_paginas, parcial.origem_layout)
+
         return DadosExtraidosPDF(
             nup=nup_fmt,
             nup_digitos=nup_dig,
@@ -431,6 +530,8 @@ def extrair_dados_pdf_suite(pdf_bytes: bytes, filename: str = "") -> DadosExtrai
             unidade_atual=parcial.unidade_atual,
             nivel_acesso=parcial.nivel_acesso,
             prioridade_sugerida=parcial.prioridade_sugerida,
+            prazo_sugerido=prazo_sugerido,
+            trecho_sugerido=trecho_sugerido,
             situacao_suite=parcial.situacao_suite,
             data_abertura_suite=parcial.data_abertura_suite,
             texto_extraido=texto_completo,

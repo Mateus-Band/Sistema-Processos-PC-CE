@@ -4,6 +4,13 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from sistema_policia.db import criar_backup_seguro
+from sistema_policia.services.etiquetas import (
+    CORES_ETIQUETAS,
+    alternar_ativo_etiqueta,
+    atualizar_etiqueta,
+    criar_etiqueta,
+    listar_etiquetas,
+)
 from sistema_policia.services.processos import listar_auditoria_recente
 from sistema_policia.services.usuarios import (
     alternar_ativo_usuario,
@@ -119,6 +126,86 @@ def admin_usuario_senha(
         return redirect_com_flash("/admin/usuarios", "sucesso", "Senha redefinida com sucesso.")
     except ValueError as exc:
         return redirect_com_flash("/admin/usuarios", "erro", str(exc))
+
+
+@router.get("/admin/etiquetas")
+def admin_etiquetas_page(request: Request):
+    exigir_papeis(request, ("ADMIN",))
+    etiquetas = listar_etiquetas(get_db(request), apenas_ativas=False)
+    return render(
+        request,
+        "admin_etiquetas.html",
+        {
+            "etiquetas": etiquetas,
+            "cores_etiquetas": CORES_ETIQUETAS,
+        },
+    )
+
+
+@router.post("/admin/etiquetas")
+def admin_criar_etiqueta(
+    request: Request,
+    csrf_token: str = Form(...),
+    nome: str = Form(...),
+    cor: str = Form(default="#1d4ed8"),
+    ordem: int = Form(default=100),
+):
+    usuario = exigir_papeis(request, ("ADMIN",))
+    validar_csrf(usuario, csrf_token)
+    try:
+        criar_etiqueta(
+            get_db(request),
+            nome=nome,
+            cor=cor,
+            ordem=ordem,
+            ator_id=int(usuario["id"]),
+        )
+        return redirect_com_flash("/admin/etiquetas", "sucesso", f"Etiqueta '{nome.strip()}' criada.")
+    except ValueError as exc:
+        return redirect_com_flash("/admin/etiquetas", "erro", str(exc))
+
+
+@router.post("/admin/etiquetas/{etiqueta_id}/editar")
+def admin_editar_etiqueta(
+    request: Request,
+    etiqueta_id: int,
+    csrf_token: str = Form(...),
+    nome: str = Form(...),
+    cor: str = Form(default="#1d4ed8"),
+    ordem: int = Form(default=100),
+):
+    usuario = exigir_papeis(request, ("ADMIN",))
+    validar_csrf(usuario, csrf_token)
+    try:
+        atualizar_etiqueta(
+            get_db(request),
+            etiqueta_id,
+            nome=nome,
+            cor=cor,
+            ordem=ordem,
+            ator_id=int(usuario["id"]),
+        )
+        return redirect_com_flash("/admin/etiquetas", "sucesso", "Etiqueta atualizada.")
+    except ValueError as exc:
+        return redirect_com_flash("/admin/etiquetas", "erro", str(exc))
+
+
+@router.post("/admin/etiquetas/{etiqueta_id}/ativo")
+def admin_etiqueta_ativo(
+    request: Request,
+    etiqueta_id: int,
+    csrf_token: str = Form(...),
+    ativo: int = Form(...),
+):
+    usuario = exigir_papeis(request, ("ADMIN",))
+    validar_csrf(usuario, csrf_token)
+    try:
+        alternar_ativo_etiqueta(
+            get_db(request), etiqueta_id, ativo == 1, ator_id=int(usuario["id"])
+        )
+        return redirect_com_flash("/admin/etiquetas", "sucesso", "Status da etiqueta atualizado.")
+    except ValueError as exc:
+        return redirect_com_flash("/admin/etiquetas", "erro", str(exc))
 
 
 @router.get("/admin/auditoria")

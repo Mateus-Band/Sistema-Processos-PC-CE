@@ -21,11 +21,12 @@
       <a href="/painel" class="{% if request.url.path.startswith('/painel') %}active{% endif %}">Painel Gabinete</a>
       <a href="/triagem" class="{% if request.url.path.startswith('/triagem') %}active{% endif %}">Triagem / Entrada</a>
       {% endif %}
-      {% if usuario.papel == 'ANALISTA' %}
+      {% if usuario.papel in ('ADMIN', 'ANALISTA') %}
       <a href="/minha-fila" class="{% if request.url.path.startswith('/minha-fila') %}active{% endif %}">Minha Fila</a>
       {% endif %}
       <a href="/catalogo" class="{% if request.url.path.startswith('/catalogo') %}active{% endif %}">Catálogo &amp; Busca</a>
       {% if usuario.papel == 'ADMIN' %}
+      <a href="/admin/etiquetas" class="{% if request.url.path.startswith('/admin/etiquetas') %}active{% endif %}">Etiquetas</a>
       <a href="/admin/usuarios" class="{% if request.url.path.startswith('/admin/usuarios') %}active{% endif %}">Equipe &amp; Backup</a>
       <a href="/admin/auditoria" class="{% if request.url.path.startswith('/admin/auditoria') %}active{% endif %}">Auditoria</a>
       {% endif %}
