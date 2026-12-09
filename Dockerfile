@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:$PATH" \
     SISTEMA_DATA_DIR=/app/data \
     SISTEMA_HOST=0.0.0.0 \
-    SISTEMA_PORT=8000
+    SISTEMA_PORT=3000
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     tesseract-ocr \
@@ -29,9 +29,9 @@ RUN useradd --create-home --shell /bin/bash pcce && \
 
 USER pcce
 
-EXPOSE 8000
+EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:8000/healthz || exit 1
+    CMD curl -fsS http://127.0.0.1:3000/healthz || exit 1
 
 CMD ["sistema-policia", "serve"]

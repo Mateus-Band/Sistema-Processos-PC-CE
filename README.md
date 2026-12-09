@@ -24,7 +24,7 @@ uv sync
 uv run sistema-policia
 ```
 
-Acesse `http://127.0.0.1:8000` (login padrão inicial: `chefe` / `trocar123` — altere imediatamente em **Minha Conta**).
+Acesse `http://127.0.0.1:3000` (login padrão inicial: `chefe` / `trocar123` — altere imediatamente em **Minha Conta**).
 
 ## Execução em Container Local (Produção no Gabinete)
 

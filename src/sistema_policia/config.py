@@ -18,7 +18,7 @@ class Settings:
 
     data_dir: Path
     host: str = "0.0.0.0"
-    port: int = 8000
+    port: int = 3000
     admin_username: str = "chefe"
     admin_initial_password: str = "trocar123"
     admin_nome_completo: str = "Chefe de Gabinete"
@@ -60,7 +60,7 @@ class Settings:
         return cls(
             data_dir=data_dir,
             host=os.getenv("SISTEMA_HOST", "0.0.0.0"),
-            port=int(os.getenv("SISTEMA_PORT", "8000")),
+            port=int(os.getenv("SISTEMA_PORT", "3000")),
             admin_username=os.getenv("ADMIN_USERNAME", "chefe"),
             admin_initial_password=os.getenv("ADMIN_INITIAL_PASSWORD", "trocar123"),
             admin_nome_completo=os.getenv("ADMIN_NOME_COMPLETO", "Chefe de Gabinete"),
