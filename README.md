@@ -2,7 +2,7 @@
 
 Aplicação web local (container único, 100% na rede interna da PCCE) para catalogar PDFs de processos administrativos vindos do **Suite**, detectar retornos de NUP, apoiar a distribuição manual entre os analistas do gabinete e dar visibilidade total de prazos e urgências ao Chefe de Gabinete.
 
-Consulte o planejamento completo em [docs/PLANEJAMENTO.md](docs/PLANEJAMENTO.md).
+Consulte o planejamento completo em [docs/PLANEJAMENTO.md](docs/PLANEJAMENTO.md) e o tutorial ilustrado para Windows em [GUIA_INSTALACAO_MANUTENCAO_WINDOWS.pdf](GUIA_INSTALACAO_MANUTENCAO_WINDOWS.pdf).
 
 ## Principais Funcionalidades
 
