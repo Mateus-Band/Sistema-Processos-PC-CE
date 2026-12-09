@@ -9,7 +9,21 @@
       {% if proc.foi_retorno %}<span class="badge badge-retorno">Retorno ({{ proc.qtd_entradas }}ª entrada)</span>{% endif %}
       {% if proc.nivel_acesso in ('Restrito', 'Sigiloso') %}<span class="badge badge-restrito">{{ proc.nivel_acesso }}</span>{% endif %}
     </h1>
-    <div class="muted">{{ proc.assunto }}</div>
+    {% if proc.resumo_gabinete %}
+      <div><strong>{{ proc.resumo_gabinete }}</strong></div>
+      <div class="muted text-sm">Assunto Suite: {{ proc.assunto }}</div>
+    {% else %}
+      <div class="muted">{{ proc.assunto }}</div>
+    {% endif %}
+    {% if proc.etiquetas %}
+    <div class="btn-row" style="margin-top:6px;">
+      {% for et in proc.etiquetas %}
+      <span class="badge tag-badge" style="background:{{ et.cor }};color:#fff;">
+        {{ et.nome }}{% if et.nome|lower == 'outros' and proc.etiqueta_outros_texto %}: {{ proc.etiqueta_outros_texto }}{% endif %}
+      </span>
+      {% endfor %}
+    </div>
+    {% endif %}
   </div>
   <div class="btn-row">
     {% if arquivo_ativo_id %}
@@ -52,6 +66,8 @@
       {% if proc.ultimo_responsavel_nome and proc.ultimo_responsavel_id != proc.responsavel_id %}
       <p><strong>Último responsável anterior:</strong> {{ proc.ultimo_responsavel_nome }}</p>
       {% endif %}
+      <p><strong>Resumo do Gabinete:</strong> {{ proc.resumo_gabinete or "Pendente de resumo" }}</p>
+      <p><strong>Assunto (Suite):</strong> {{ proc.assunto }}</p>
       <p><strong>Interessado:</strong> {{ proc.interessado or "—" }}</p>
       <p><strong>Órgão/Unidade de abertura:</strong> {{ proc.orgao_origem or "—" }}</p>
       <p><strong>Unidade atual (Suite):</strong> {{ proc.unidade_atual or "—" }}</p>
@@ -95,10 +111,30 @@
 
     {% if usuario.papel in ('ADMIN', 'TRIADOR') %}
     <div class="card">
-      <h3>Reatribuir / Ajustar Prazo e Prioridade</h3>
+      <h3>Reatribuir / Editar Catalogação, Prazo e Prioridade</h3>
       <form method="post" action="/processos/{{ proc.id }}/atribuir">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="atualizar_etiquetas" value="1">
         <div class="form-grid">
+          <div class="full">
+            <label for="resumo_reatrib">Resumo / Descrição do Gabinete *</label>
+            <textarea id="resumo_reatrib" name="resumo_gabinete" required minlength="3">{{ proc.resumo_gabinete or proc.assunto }}</textarea>
+          </div>
+          <div class="full">
+            <label>Etiquetas</label>
+            <div class="tag-picker" data-outros-target="detalhe-outros-wrap">
+              {% for et in etiquetas_ativas %}
+              <label class="tag-chip" style="--tag-color: {{ et.cor }};">
+                <input type="checkbox" name="etiqueta_ids" value="{{ et.id }}" data-nome="{{ et.nome }}" {% if et.id in etiqueta_ids_proc %}checked{% endif %}>
+                <span>{{ et.nome }}</span>
+              </label>
+              {% endfor %}
+            </div>
+            <div id="detalhe-outros-wrap" class="outros-input-wrap" style="margin-top:8px;{% if not proc.etiqueta_outros_texto %}display:none;{% endif %}">
+              <label for="detalhe_outros_texto">Especificar etiqueta "Outros"</label>
+              <input type="text" id="detalhe_outros_texto" name="etiqueta_outros_texto" value="{{ proc.etiqueta_outros_texto }}">
+            </div>
+          </div>
           <div class="full">
             <label for="resp_reatrib">Novo analista responsável</label>
             <select id="resp_reatrib" name="responsavel_id" required>

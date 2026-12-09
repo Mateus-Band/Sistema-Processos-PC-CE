@@ -70,7 +70,8 @@
           {% if p.foi_retorno %}<span class="badge badge-retorno">Retorno {{ p.qtd_entradas }}ª</span>{% endif %}
         </td>
         <td>
-          <div>{{ p.assunto }}</div>
+          <div><strong>{{ p.resumo_gabinete or p.assunto }}</strong></div>
+          {% if p.resumo_gabinete %}<div class="muted text-sm">Suite: {{ p.assunto }}</div>{% else %}<span class="badge badge-warn">Pendente de resumo</span>{% endif %}
           <div class="muted text-sm">{{ p.interessado or "—" }}</div>
         </td>
         <td>
@@ -159,7 +160,17 @@
               {% if p.foi_retorno %}<span class="badge badge-retorno">Retorno</span>{% endif %}
               {% if p.nivel_acesso in ('Restrito', 'Sigiloso') %}<span class="badge badge-restrito">{{ p.nivel_acesso }}</span>{% endif %}
             </div>
-            <div>{{ p.assunto }}</div>
+            <div><strong>{{ p.resumo_gabinete or p.assunto }}</strong></div>
+            {% if p.resumo_gabinete %}<div class="muted text-sm">Suite: {{ p.assunto }}</div>{% endif %}
+            {% if p.etiquetas %}
+            <div class="btn-row" style="margin:3px 0;">
+              {% for et in p.etiquetas %}
+              <span class="badge tag-badge" style="background:{{ et.cor }};color:#fff;">
+                {{ et.nome }}{% if et.nome|lower == 'outros' and p.etiqueta_outros_texto %}: {{ p.etiqueta_outros_texto }}{% endif %}
+              </span>
+              {% endfor %}
+            </div>
+            {% endif %}
             <div class="muted text-sm">{{ p.interessado or "—" }}</div>
           </td>
           <td>{{ p.responsavel_nome or "Não distribuído" }}</td>

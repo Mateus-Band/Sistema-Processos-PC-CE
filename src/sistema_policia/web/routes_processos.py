@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Form, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
+from sistema_policia.services.etiquetas import listar_etiquetas
 from sistema_policia.services.processos import (
     atualizar_andamento_analista,
     buscar_processos,
@@ -131,6 +132,10 @@ def processo_detalhe_page(
         arquivo_ativo_id = int(proc["arquivos"][0]["id"])
 
     carga = listar_carga_analistas(conn) if usuario["papel"] in ("ADMIN", "TRIADOR") else []
+    etiquetas_ativas = (
+        listar_etiquetas(conn, apenas_ativas=True) if usuario["papel"] in ("ADMIN", "TRIADOR") else []
+    )
+    etiqueta_ids_proc = {int(e["id"]) for e in proc.get("etiquetas", [])}
     return render(
         request,
         "processo_detalhe.html",
@@ -138,6 +143,8 @@ def processo_detalhe_page(
             "proc": proc,
             "arquivo_ativo_id": arquivo_ativo_id,
             "carga": carga,
+            "etiquetas_ativas": etiquetas_ativas,
+            "etiqueta_ids_proc": etiqueta_ids_proc,
         },
     )
 
@@ -173,6 +180,10 @@ def processo_reatribuir(
     processo_id: int,
     csrf_token: str = Form(...),
     responsavel_id: int = Form(...),
+    resumo_gabinete: str | None = Form(default=None),
+    atualizar_etiquetas: str = Form(default=""),
+    etiqueta_ids: list[int] = Form(default=[]),
+    etiqueta_outros_texto: str | None = Form(default=None),
     prioridade: str = Form(default="NORMAL"),
     prazo: str = Form(default=""),
     categoria_interna: str = Form(default=""),
@@ -187,6 +198,9 @@ def processo_reatribuir(
             processo_id=processo_id,
             responsavel_id=responsavel_id,
             ator_id=int(usuario["id"]),
+            resumo_gabinete=resumo_gabinete,
+            etiqueta_ids=etiqueta_ids if atualizar_etiquetas == "1" else None,
+            etiqueta_outros_texto=etiqueta_outros_texto,
             prioridade=prioridade,
             prazo=prazo,
             categoria_interna=categoria_interna,

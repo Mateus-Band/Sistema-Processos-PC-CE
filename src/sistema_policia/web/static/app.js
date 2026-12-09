@@ -50,8 +50,48 @@
     }, 8000);
   }
 
-  // 2. Drag-and-drop para upload em lote na triagem
-  function iniciarDropzone() {
+  // 2. Abas Unitário vs Lote na Triagem
+  function iniciarAbas() {
+    var botoes = document.querySelectorAll(".tab-btn[data-tab-target]");
+    if (!botoes.length) return;
+    botoes.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var alvo = btn.getAttribute("data-tab-target");
+        botoes.forEach(function (b) {
+          b.classList.toggle("active", b === btn);
+        });
+        document.querySelectorAll(".tab-panel").forEach(function (panel) {
+          panel.style.display = panel.id === alvo ? "block" : "none";
+        });
+      });
+    });
+  }
+
+  // 3. Mostrar/ocultar campo de texto quando etiqueta "Outros" for marcada
+  function iniciarTagPickers() {
+    document.querySelectorAll(".tag-picker[data-outros-target]").forEach(function (picker) {
+      var targetId = picker.getAttribute("data-outros-target");
+      var wrap = targetId ? document.getElementById(targetId) : null;
+      if (!wrap) return;
+
+      function atualizar() {
+        var marcouOutros = false;
+        picker.querySelectorAll('input[type="checkbox"]').forEach(function (cb) {
+          var nome = (cb.getAttribute("data-nome") || "").trim().toLowerCase();
+          if (cb.checked && nome === "outros") {
+            marcouOutros = true;
+          }
+        });
+        wrap.style.display = marcouOutros ? "block" : "none";
+      }
+
+      picker.addEventListener("change", atualizar);
+      atualizar();
+    });
+  }
+
+  // 4. Drag-and-drop para upload em lote
+  function iniciarDropzoneLote() {
     var dropzone = document.getElementById("pdf-dropzone");
     var fileInput = document.getElementById("arquivos-input");
     var fileList = document.getElementById("arquivos-lista");
@@ -94,10 +134,145 @@
     });
   }
 
-  // 3. Seleção de analista na tabela de carga + atalhos de prazo + sugestão de menor carga
+  // 5. Preview instantâneo na Entrada Unitária (leitura PDF + blob local + retorno NUP + trecho)
+  function iniciarPreviewUnitario() {
+    var dropzone = document.getElementById("dropzone-unitario");
+    var fileInput = document.getElementById("arquivo-unitario-input");
+    var statusEl = document.getElementById("preview-status");
+    var frameEl = document.getElementById("preview-pdf-frame");
+    var csrfEl = document.getElementById("csrf-unitario");
+    if (!fileInput || !csrfEl) return;
+
+    var lastBlobUrl = null;
+    var ultimoTrecho = "";
+
+    var btnTrechoUnit = document.getElementById("btn-usar-trecho-unit");
+    var resumoUnit = document.getElementById("unit_resumo");
+    if (btnTrechoUnit && resumoUnit) {
+      btnTrechoUnit.addEventListener("click", function () {
+        if (ultimoTrecho) {
+          resumoUnit.value = ultimoTrecho;
+          resumoUnit.focus();
+        }
+      });
+    }
+
+    async function processarArquivo(file) {
+      if (!file) return;
+      if (lastBlobUrl) {
+        URL.revokeObjectURL(lastBlobUrl);
+      }
+      lastBlobUrl = URL.createObjectURL(file);
+      if (frameEl) {
+        frameEl.src = lastBlobUrl;
+        frameEl.style.display = "block";
+      }
+      if (statusEl) {
+        statusEl.textContent = "Lendo capa e texto do PDF...";
+      }
+
+      var fd = new FormData();
+      fd.append("arquivo", file);
+      try {
+        var resp = await fetch("/api/triagem/preview", {
+          method: "POST",
+          headers: { "X-CSRF-Token": csrfEl.value },
+          body: fd
+        });
+        var data = await resp.json();
+        if (!resp.ok) {
+          if (statusEl) statusEl.textContent = data.erro || "Falha ao ler PDF.";
+          return;
+        }
+        if (statusEl) {
+          statusEl.textContent = "PDF lido (" + data.num_paginas + " pág." + (data.usou_ocr ? " via OCR" : "") + ").";
+        }
+        var nupEl = document.getElementById("unit_nup");
+        var assuntoEl = document.getElementById("unit_assunto_suite");
+        var prioEl = document.getElementById("unit_prioridade");
+        var prazoEl = document.getElementById("unit_prazo");
+        var retornoBox = document.getElementById("preview-retorno-alerta");
+        var retornoDesc = document.getElementById("preview-retorno-desc");
+        var btnDevolver = document.getElementById("btn-unitario-devolver");
+        var selectResp = document.getElementById("responsavel_id_upload");
+
+        if (nupEl) nupEl.value = data.nup || "";
+        if (assuntoEl) assuntoEl.value = data.assunto || "";
+        if (prioEl && data.prioridade_sugerida) prioEl.value = data.prioridade_sugerida;
+        if (prazoEl) {
+          prazoEl.value = data.prazo_sugerido || data.prazo_existente || "";
+        }
+
+        ultimoTrecho = data.trecho_sugerido || "";
+        if (btnTrechoUnit) {
+          btnTrechoUnit.style.display = ultimoTrecho ? "inline-flex" : "none";
+        }
+
+        if (data.foi_retorno && retornoBox) {
+          retornoBox.style.display = "flex";
+          if (retornoDesc) {
+            retornoDesc.textContent = "Entrada nº " + data.qtd_entradas + " para este NUP." +
+              (data.ultimo_responsavel_nome ? " Último responsável: " + data.ultimo_responsavel_nome : "");
+          }
+          if (resumoUnit && !resumoUnit.value && data.resumo_existente) {
+            resumoUnit.value = data.resumo_existente;
+          }
+          if (btnDevolver && selectResp && data.ultimo_responsavel_id) {
+            btnDevolver.style.display = "inline-flex";
+            btnDevolver.textContent = "Selecionar " + data.ultimo_responsavel_nome;
+            btnDevolver.onclick = function () {
+              selectResp.value = String(data.ultimo_responsavel_id);
+            };
+          } else if (btnDevolver) {
+            btnDevolver.style.display = "none";
+          }
+        } else if (retornoBox) {
+          retornoBox.style.display = "none";
+        }
+      } catch (_err) {
+        if (statusEl) statusEl.textContent = "Não foi possível pré-visualizar metadados; o envio completo ainda funcionará.";
+      }
+    }
+
+    fileInput.addEventListener("change", function () {
+      if (fileInput.files && fileInput.files[0]) {
+        processarArquivo(fileInput.files[0]);
+      }
+    });
+
+    if (dropzone) {
+      ["dragenter", "dragover"].forEach(function (evName) {
+        dropzone.addEventListener(evName, function (e) {
+          e.preventDefault();
+          dropzone.classList.add("dragover");
+        });
+      });
+      ["dragleave", "drop"].forEach(function (evName) {
+        dropzone.addEventListener(evName, function (e) {
+          e.preventDefault();
+          dropzone.classList.remove("dragover");
+        });
+      });
+      dropzone.addEventListener("drop", function (e) {
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          fileInput.files = e.dataTransfer.files;
+          processarArquivo(fileInput.files[0]);
+        }
+      });
+    }
+  }
+
+  // 6. Controles da fila de distribuição, prazos rápidos e uso de trecho sugerido
   function iniciarControlesTriagem() {
     var selectAnalista = document.getElementById("responsavel_id_dist");
     var linhas = document.querySelectorAll("tr[data-analista-id]");
+
+    function destacarLinhaAnalista(id) {
+      linhas.forEach(function (tr) {
+        tr.classList.toggle("selecionado", tr.getAttribute("data-analista-id") === String(id));
+      });
+    }
+
     linhas.forEach(function (tr) {
       tr.addEventListener("click", function () {
         var id = tr.getAttribute("data-analista-id");
@@ -108,28 +283,25 @@
       });
     });
 
-    function destacarLinhaAnalista(id) {
-      linhas.forEach(function (tr) {
-        tr.classList.toggle("selecionado", tr.getAttribute("data-analista-id") === String(id));
-      });
-    }
-
     if (selectAnalista) {
       selectAnalista.addEventListener("change", function () {
         destacarLinhaAnalista(selectAnalista.value);
       });
     }
 
-    var btnSugerir = document.getElementById("btn-sugerir-carga");
-    if (btnSugerir && selectAnalista) {
-      btnSugerir.addEventListener("click", function () {
-        var sugerido = btnSugerir.getAttribute("data-sugerido-id");
-        if (sugerido) {
-          selectAnalista.value = sugerido;
-          destacarLinhaAnalista(sugerido);
+    document.querySelectorAll("button[data-sugerir-target]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var targetId = btn.getAttribute("data-sugerir-target");
+        var sugerido = btn.getAttribute("data-sugerido-id");
+        var sel = targetId ? document.getElementById(targetId) : null;
+        if (sel && sugerido) {
+          sel.value = sugerido;
+          if (sel === selectAnalista) {
+            destacarLinhaAnalista(sugerido);
+          }
         }
       });
-    }
+    });
 
     var btnRetorno = document.getElementById("btn-devolver-retorno");
     if (btnRetorno && selectAnalista) {
@@ -142,9 +314,22 @@
       });
     }
 
-    var inputPrazo = document.getElementById("prazo_dist");
+    var btnTrechoDist = document.getElementById("btn-usar-trecho-dist");
+    var resumoDist = document.getElementById("resumo_dist");
+    if (btnTrechoDist && resumoDist) {
+      btnTrechoDist.addEventListener("click", function () {
+        var trecho = btnTrechoDist.getAttribute("data-trecho");
+        if (trecho) {
+          resumoDist.value = trecho;
+          resumoDist.focus();
+        }
+      });
+    }
+
     document.querySelectorAll("button[data-prazo-dias]").forEach(function (btn) {
       btn.addEventListener("click", function () {
+        var targetId = btn.getAttribute("data-prazo-target") || "prazo_dist";
+        var inputPrazo = document.getElementById(targetId);
         if (!inputPrazo) return;
         var dias = parseInt(btn.getAttribute("data-prazo-dias") || "0", 10);
         var dt = new Date();
@@ -159,7 +344,10 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     iniciarSSE();
-    iniciarDropzone();
+    iniciarAbas();
+    iniciarTagPickers();
+    iniciarDropzoneLote();
+    iniciarPreviewUnitario();
     iniciarControlesTriagem();
   });
 })();

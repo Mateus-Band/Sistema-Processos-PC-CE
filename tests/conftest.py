@@ -18,6 +18,7 @@ def gerar_pdf_suite_sintetico(
     interessado: str,
     prioridade: str = "Normal",
     nivel_acesso: str = "Restrito",
+    prazo_capa: str = "",
     corpo_pag2: str = "Requerimento referente à readaptação funcional do servidor.",
 ) -> bytes:
     doc = fitz.open()
@@ -36,6 +37,9 @@ def gerar_pdf_suite_sintetico(
     p1.insert_text((395, 286), nivel_acesso, fontsize=10)
     p1.insert_text((395, 320), "Nível de prioridade", fontsize=10)
     p1.insert_text((395, 336), prioridade, fontsize=10)
+    if prazo_capa:
+        p1.insert_text((395, 370), "Prazo", fontsize=10)
+        p1.insert_text((395, 386), prazo_capa, fontsize=10)
 
     p1.insert_text((65, 420), "Situação atual em 02/12/2026 às 13:13", fontsize=10)
     p1.insert_text((65, 435), "Em análise", fontsize=10)

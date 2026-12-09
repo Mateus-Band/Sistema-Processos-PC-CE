@@ -3,63 +3,139 @@
 {% block content %}
 <div class="page-header">
   <h1>Central de Entrada, Catalogação e Distribuição</h1>
-  <span class="muted">Aguardando distribuição: <strong>{{ fila_triagem|length }}</strong></span>
+  <div class="btn-row">
+    <span class="muted">Aguardando distribuição: <strong>{{ fila_triagem|length }}</strong></span>
+    {% if usuario.papel == 'ADMIN' %}
+    <a href="/admin/etiquetas" class="btn btn-secondary btn-sm">Gerenciar Etiquetas</a>
+    {% endif %}
+  </div>
 </div>
 
 <div class="card">
-  <h2>1. Subir PDF(s) vindos do Suite (individual ou em lote)</h2>
-  <form method="post" action="/triagem/upload" enctype="multipart/form-data">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div id="pdf-dropzone" class="dropzone">
-      <p style="margin:0 0 8px;">Arraste aqui um ou vários arquivos PDF do Suite ou selecione abaixo:</p>
-      <input type="file" id="arquivos-input" name="arquivos" accept=".pdf,application/pdf" multiple required>
-      <div id="arquivos-lista" class="muted text-sm" style="margin-top:8px;"></div>
-    </div>
+  <div class="tab-bar" role="tablist">
+    <button type="button" class="tab-btn active" data-tab-target="painel-unitario">1. Entrada Unitária (1 PDF com resumo obrigatório)</button>
+    <button type="button" class="tab-btn" data-tab-target="painel-lote">2. Entrada em Lote (vários PDFs para catalogar na fila)</button>
+  </div>
 
-    <details style="margin-top:10px;">
-      <summary style="cursor:pointer;font-weight:600;color:var(--navy);">Preencher dados iniciais opcionais na entrada (ou deixe vazio para editar na fila)</summary>
-      <div class="form-grid" style="margin-top:10px;">
+  <!-- MODO UNITÁRIO (1 PDF em 1 passo com prévia imediata) -->
+  <div id="painel-unitario" class="tab-panel active">
+    <form method="post" action="/triagem/upload" enctype="multipart/form-data" id="form-unitario">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" id="csrf-unitario">
+      <input type="hidden" name="modo" value="unitario">
+
+      <div class="unitario-grid">
         <div>
-          <label for="nup_manual">NUP manual (apenas se upload unitário sem capa)</label>
-          <input type="text" id="nup_manual" name="nup_manual" placeholder="Ex: 10051.012345/2026-01">
+          <div id="dropzone-unitario" class="dropzone" style="margin-bottom:10px;">
+            <p style="margin:0 0 8px;">Selecione ou arraste <strong>1 arquivo PDF</strong> do Suite para leitura imediata:</p>
+            <input type="file" id="arquivo-unitario-input" name="arquivos" accept=".pdf,application/pdf" required>
+            <div id="preview-status" class="muted text-sm" style="margin-top:8px;"></div>
+          </div>
+          <iframe id="preview-pdf-frame" class="pdf-frame" style="height:460px;display:none;" title="Prévia local do PDF"></iframe>
         </div>
+
         <div>
-          <label for="categoria_interna">Tag / Categoria interna</label>
-          <input type="text" id="categoria_interna" name="categoria_interna" placeholder="Ex: Readaptação, Remoção, Contrato">
-        </div>
-        <div>
-          <label for="prioridade_manual">Prioridade inicial</label>
-          <select id="prioridade_manual" name="prioridade_manual">
-            <option value="">Usar prioridade lida do PDF</option>
-            <option value="NORMAL">Normal</option>
-            <option value="ALTA">Alta</option>
-            <option value="URGENTE">Urgente (Fura-fila)</option>
-          </select>
-        </div>
-        <div>
-          <label for="prazo_manual">Prazo padrão</label>
-          <input type="date" id="prazo_manual" name="prazo_manual">
-        </div>
-        <div>
-          <label for="responsavel_id_upload">Já distribuir imediatamente para</label>
-          <select id="responsavel_id_upload" name="responsavel_id">
-            <option value="">Enviar para fila de triagem (revisar antes)</option>
-            {% for a in carga %}
-            <option value="{{ a.id }}">{{ a.nome_completo }} ({{ a.total_abertos }} abertos{% if a.disponibilidade != 'ATIVO' %} - {{ a.disponibilidade }}{% endif %})</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div>
-          <label for="observacao_manual">Observação inicial</label>
-          <input type="text" id="observacao_manual" name="observacao_manual" placeholder="Instruções iniciais...">
+          <div id="preview-retorno-alerta" class="alert-retorno" style="display:none;">
+            <div>
+              <strong id="preview-retorno-titulo">Retorno de NUP detectado</strong><br>
+              <span id="preview-retorno-desc"></span>
+            </div>
+            <button type="button" id="btn-unitario-devolver" class="btn btn-sm" style="display:none;">Selecionar último responsável</button>
+          </div>
+
+          <div class="form-grid">
+            <div>
+              <label for="unit_nup">NUP (lido automaticamente ou manual)</label>
+              <input type="text" id="unit_nup" name="nup_manual" placeholder="Ex: 10051.012345/2026-01">
+            </div>
+            <div>
+              <label for="unit_prioridade">Prioridade</label>
+              <select id="unit_prioridade" name="prioridade_manual">
+                <option value="">Usar prioridade lida do PDF</option>
+                <option value="NORMAL">Normal</option>
+                <option value="ALTA">Alta</option>
+                <option value="URGENTE">Urgente (Fura-fila)</option>
+              </select>
+            </div>
+            <div class="full">
+              <label for="unit_assunto_suite">Assunto original no Suite (referência)</label>
+              <input type="text" id="unit_assunto_suite" readonly placeholder="Preenchido automaticamente ao ler o PDF" style="background:var(--surface-alt);">
+            </div>
+            <div class="full">
+              <div class="page-header" style="margin-bottom:4px;">
+                <label for="unit_resumo" style="margin:0;">Resumo / Descrição do Gabinete *</label>
+                <button type="button" id="btn-usar-trecho-unit" class="btn btn-secondary btn-sm" style="display:none;">Usar trecho do PDF como base</button>
+              </div>
+              <textarea id="unit_resumo" name="resumo_gabinete" required minlength="3" placeholder="Ex: Intimação MP solicitando escala de serviço da delegacia X..."></textarea>
+            </div>
+            <div class="full">
+              <label>Etiquetas de catalogação</label>
+              <div class="tag-picker" data-outros-target="unit-outros-wrap">
+                {% for et in etiquetas %}
+                <label class="tag-chip" style="--tag-color: {{ et.cor }};">
+                  <input type="checkbox" name="etiqueta_ids" value="{{ et.id }}" data-nome="{{ et.nome }}">
+                  <span>{{ et.nome }}</span>
+                </label>
+                {% endfor %}
+              </div>
+              <div id="unit-outros-wrap" class="outros-input-wrap" style="display:none;margin-top:8px;">
+                <label for="unit_outros_texto">Especificar etiqueta "Outros"</label>
+                <input type="text" id="unit_outros_texto" name="etiqueta_outros_texto" placeholder="Descreva a classificação complementar...">
+              </div>
+            </div>
+            <div>
+              <label for="unit_prazo">Prazo (automático do Suite se houver, editável)</label>
+              <input type="date" id="unit_prazo" name="prazo_manual">
+              <div class="btn-row" style="margin-top:4px;">
+                <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="unit_prazo" data-prazo-dias="2">+2d</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="unit_prazo" data-prazo-dias="5">+5d</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="unit_prazo" data-prazo-dias="10">+10d</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="unit_prazo" data-prazo-dias="15">+15d</button>
+              </div>
+            </div>
+            <div>
+              <label for="responsavel_id_upload">Analista Responsável</label>
+              <div class="btn-row">
+                <select id="responsavel_id_upload" name="responsavel_id" style="flex:1;">
+                  <option value="">Enviar para fila de triagem (decidir depois)</option>
+                  {% for a in carga %}
+                  <option value="{{ a.id }}">{{ a.nome_completo }} ({{ a.total_abertos }} abertos{% if a.disponibilidade != 'ATIVO' %} - {{ a.disponibilidade }}{% endif %})</option>
+                  {% endfor %}
+                </select>
+                {% if sugerido_id %}
+                <button type="button" class="btn btn-secondary btn-sm" data-sugerir-target="responsavel_id_upload" data-sugerido-id="{{ sugerido_id }}">Sugerir</button>
+                {% endif %}
+              </div>
+            </div>
+            <div class="full">
+              <label for="observacao_manual">Observação / Despacho inicial para o analista</label>
+              <input type="text" id="observacao_manual" name="observacao_manual" placeholder="Instruções iniciais...">
+            </div>
+          </div>
+
+          <div style="margin-top:12px;">
+            <button type="submit" class="btn btn-ok">Catalogar PDF (e Distribuir se selecionado)</button>
+          </div>
         </div>
       </div>
-    </details>
+    </form>
+  </div>
 
-    <div style="margin-top:12px;">
-      <button type="submit" class="btn">Processar e Catalogar PDF(s)</button>
-    </div>
-  </form>
+  <!-- MODO LOTE (vários PDFs) -->
+  <div id="painel-lote" class="tab-panel" style="display:none;">
+    <form method="post" action="/triagem/upload" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="modo" value="lote">
+      <div id="pdf-dropzone" class="dropzone">
+        <p style="margin:0 0 8px;">Arraste aqui vários arquivos PDF do Suite para catalogar em lote na fila abaixo:</p>
+        <input type="file" id="arquivos-input" name="arquivos" accept=".pdf,application/pdf" multiple required>
+        <div id="arquivos-lista" class="muted text-sm" style="margin-top:8px;"></div>
+      </div>
+      <p class="muted text-sm" style="margin:8px 0 12px;">
+        Os PDFs do lote entram com status <strong>Pendente de resumo</strong> na fila abaixo e exigirão preenchimento individual do Resumo antes da distribuição.
+      </p>
+      <button type="submit" class="btn">Subir Lote para a Fila de Triagem</button>
+    </form>
+  </div>
 </div>
 
 <div class="triagem-split">
@@ -73,8 +149,9 @@
           <strong>{{ item.nup }}</strong>
           {% if item.prioridade == 'URGENTE' %}<span class="badge badge-urgente">URGENTE</span>{% endif %}
           {% if item.foi_retorno %}<span class="badge badge-retorno">Retorno {{ item.qtd_entradas }}ª</span>{% endif %}
+          {% if not item.resumo_gabinete %}<span class="badge badge-warn">Pendente de resumo</span>{% endif %}
         </div>
-        <div class="text-sm" style="margin-top:4px;">{{ item.assunto }}</div>
+        <div class="text-sm" style="margin-top:4px;">{{ item.resumo_gabinete or item.assunto }}</div>
         <div class="muted text-sm">{{ item.interessado or "Interessado não identificado" }}</div>
       </a>
       {% else %}
@@ -125,12 +202,37 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="form-grid">
         <div class="full">
-          <label for="assunto_dist">Assunto</label>
-          <input type="text" id="assunto_dist" name="assunto" value="{{ selecionado.assunto }}">
+          <div class="page-header" style="margin-bottom:4px;">
+            <label for="resumo_dist" style="margin:0;">Resumo / Descrição do Gabinete * (obrigatório para busca)</label>
+            {% if selecionado.trecho_sugerido %}
+            <button type="button" id="btn-usar-trecho-dist" class="btn btn-secondary btn-sm" data-trecho="{{ selecionado.trecho_sugerido }}">
+              Usar trecho do PDF como base
+            </button>
+            {% endif %}
+          </div>
+          <textarea id="resumo_dist" name="resumo_gabinete" required minlength="3" placeholder="Descreva objetivamente do que trata o processo para facilitar futuras buscas...">{{ selecionado.resumo_gabinete }}</textarea>
+          <div class="muted text-sm" style="margin-top:4px;">Assunto no Suite: <em>{{ selecionado.assunto }}</em></div>
         </div>
+
+        <div class="full">
+          <label>Etiquetas</label>
+          <div class="tag-picker" data-outros-target="dist-outros-wrap">
+            {% for et in etiquetas %}
+            <label class="tag-chip" style="--tag-color: {{ et.cor }};">
+              <input type="checkbox" name="etiqueta_ids" value="{{ et.id }}" data-nome="{{ et.nome }}" {% if et.id in etiqueta_ids_selecionado %}checked{% endif %}>
+              <span>{{ et.nome }}</span>
+            </label>
+            {% endfor %}
+          </div>
+          <div id="dist-outros-wrap" class="outros-input-wrap" style="margin-top:8px;{% if not selecionado.etiqueta_outros_texto %}display:none;{% endif %}">
+            <label for="dist_outros_texto">Especificar etiqueta "Outros"</label>
+            <input type="text" id="dist_outros_texto" name="etiqueta_outros_texto" value="{{ selecionado.etiqueta_outros_texto }}" placeholder="Descreva a classificação complementar...">
+          </div>
+        </div>
+
         <div>
-          <label for="categoria_dist">Categoria / Tag Interna</label>
-          <input type="text" id="categoria_dist" name="categoria_interna" value="{{ selecionado.categoria_interna }}" placeholder="Ex: Readaptação, Remoção, Ofício MP">
+          <label for="categoria_dist">Tag Livre (opcional)</label>
+          <input type="text" id="categoria_dist" name="categoria_interna" value="{{ selecionado.categoria_interna }}" placeholder="Ex: Despacho urgente">
         </div>
         <div>
           <label for="nivel_dist">Nível de Acesso</label>
@@ -157,13 +259,13 @@
           </select>
         </div>
         <div>
-          <label for="prazo_dist">Prazo</label>
+          <label for="prazo_dist">Prazo (editável)</label>
           <input type="date" id="prazo_dist" name="prazo" value="{{ selecionado.prazo or '' }}">
           <div class="btn-row" style="margin-top:4px;">
-            <button type="button" class="btn btn-secondary btn-sm" data-prazo-dias="2">+2d</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-prazo-dias="5">+5d</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-prazo-dias="10">+10d</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-prazo-dias="15">+15d</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="prazo_dist" data-prazo-dias="2">+2d</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="prazo_dist" data-prazo-dias="5">+5d</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="prazo_dist" data-prazo-dias="10">+10d</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="prazo_dist" data-prazo-dias="15">+15d</button>
           </div>
         </div>
 
@@ -179,7 +281,7 @@
               {% endfor %}
             </select>
             {% if sugerido_id %}
-            <button type="button" id="btn-sugerir-carga" class="btn btn-secondary btn-sm" data-sugerido-id="{{ sugerido_id }}">
+            <button type="button" id="btn-sugerir-carga" class="btn btn-secondary btn-sm" data-sugerir-target="responsavel_id_dist" data-sugerido-id="{{ sugerido_id }}">
               Sugerir menor carga
             </button>
             {% endif %}

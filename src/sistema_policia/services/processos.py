@@ -17,6 +17,11 @@ from sistema_policia.db import (
     sync_processo_fts,
 )
 from sistema_policia.parser_suite import extrair_dados_pdf_suite, normalizar_nup
+from sistema_policia.services.etiquetas import (
+    definir_etiquetas_processo,
+    mapa_etiquetas_por_processos,
+    obter_etiquetas_processo,
+)
 from sistema_policia.services.notificacoes import NotificationBroker, criar_notificacao
 
 PRIORIDADES = ("NORMAL", "ALTA", "URGENTE")
@@ -166,6 +171,7 @@ def receber_pdfs(
             nup_digitos = ""
 
         assunto = (dados_comuns.get("assunto") or extraido.assunto or "Assunto não identificado").strip()
+        resumo_gabinete = (dados_comuns.get("resumo_gabinete") or "").strip()
         categoria_interna = (dados_comuns.get("categoria_interna") or "").strip()
         interessado = (dados_comuns.get("interessado") or extraido.interessado or "").strip()
         orgao_origem = (dados_comuns.get("orgao_origem") or extraido.orgao_origem or "").strip()
@@ -175,8 +181,17 @@ def receber_pdfs(
         prioridade_raw = (dados_comuns.get("prioridade") or extraido.prioridade_sugerida or "NORMAL").strip().upper()
         prioridade = prioridade_raw if prioridade_raw in PRIORIDADES else "NORMAL"
 
-        prazo = _validar_prazo(dados_comuns.get("prazo"))
+        prazo_informado = _validar_prazo(dados_comuns.get("prazo"))
+        prazo = prazo_informado if prazo_informado else (extraido.prazo_sugerido or None)
         observacao = (dados_comuns.get("observacao") or "").strip()
+
+        etiqueta_ids_raw = dados_comuns.get("etiqueta_ids")
+        etiqueta_ids: list[int] | None = (
+            [int(eid) for eid in etiqueta_ids_raw if str(eid).isdigit()]
+            if isinstance(etiqueta_ids_raw, (list, tuple))
+            else None
+        )
+        etiqueta_outros_texto = (dados_comuns.get("etiqueta_outros_texto") or "").strip()
 
         resp_id_raw = dados_comuns.get("responsavel_id")
         responsavel_id: int | None = int(resp_id_raw) if resp_id_raw not in (None, "", 0, "0") else None
@@ -191,6 +206,12 @@ def receber_pdfs(
         ).fetchone()
 
         if existente is not None:
+            resumo_efetivo = resumo_gabinete or (existente["resumo_gabinete"] or "").strip()
+            if responsavel_id and len(resumo_efetivo) < 3:
+                raise ValueError(
+                    "É obrigatório preencher o Resumo / Descrição do Gabinete antes de distribuir o processo."
+                )
+
             processo_id = int(existente["id"])
             versao = int(
                 conn.execute(
@@ -230,10 +251,13 @@ def receber_pdfs(
                 else f"{existente['texto_extraido']}\n\n--- Retorno v{versao} ---\n{extraido.texto_extraido}".strip()
             )
             nova_qtd = int(existente["qtd_entradas"]) + 1
+            novo_trecho = extraido.trecho_sugerido or existente["trecho_sugerido"]
 
             conn.execute(
                 """
                 UPDATE processos SET
+                    resumo_gabinete = ?,
+                    trecho_sugerido = ?,
                     unidade_atual = COALESCE(NULLIF(?, ''), unidade_atual),
                     prioridade = CASE WHEN ? != 'NORMAL' THEN ? ELSE prioridade END,
                     prazo = COALESCE(?, prazo),
@@ -251,6 +275,8 @@ def receber_pdfs(
                 WHERE id = ?
                 """,
                 (
+                    resumo_efetivo,
+                    novo_trecho,
                     unidade_atual,
                     prioridade,
                     prioridade,
@@ -269,6 +295,8 @@ def receber_pdfs(
                     processo_id,
                 ),
             )
+            if etiqueta_ids is not None:
+                definir_etiquetas_processo(conn, processo_id, etiqueta_ids, etiqueta_outros_texto)
 
             resumo_ret = f"Retorno do NUP {nup} ({nova_qtd}ª entrada, PDF v{versao})."
             if observacao:
@@ -289,6 +317,7 @@ def receber_pdfs(
             sync_processo_fts(conn, processo_id)
 
             if novo_resp and analista_destino:
+                desc_notif = resumo_efetivo or assunto
                 criar_notificacao(
                     conn,
                     settings,
@@ -296,7 +325,7 @@ def receber_pdfs(
                     processo_id=processo_id,
                     tipo="PROCESSO_RETORNO",
                     titulo=f"Retorno de processo: {nup}",
-                    mensagem=f"O processo {nup} ({assunto}) retornou ao gabinete e foi direcionado à sua fila.",
+                    mensagem=f"O processo {nup} ({desc_notif}) retornou ao gabinete e foi direcionado à sua fila.",
                     broker=broker,
                     enviar_email=True,
                     prioridade=prioridade,
@@ -318,21 +347,30 @@ def receber_pdfs(
             continue
 
         # Novo processo
+        if responsavel_id and len(resumo_gabinete) < 3:
+            raise ValueError(
+                "É obrigatório preencher o Resumo / Descrição do Gabinete antes de distribuir o processo."
+            )
+
         status_inicial = "NA_FILA" if responsavel_id else "AGUARDANDO_DISTRIBUICAO"
         cur = conn.execute(
             """
             INSERT INTO processos (
-                nup, nup_digitos, assunto, categoria_interna, interessado, orgao_origem,
+                nup, nup_digitos, assunto, resumo_gabinete, etiqueta_outros_texto,
+                trecho_sugerido, categoria_interna, interessado, orgao_origem,
                 unidade_atual, nivel_acesso, prioridade, status, prazo,
                 responsavel_id, ultimo_responsavel_id, criado_por_id,
                 qtd_entradas, foi_retorno, data_abertura_suite, texto_extraido,
                 usou_ocr, observacao_atual, criado_em, atualizado_em, distribuido_em
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 nup,
                 nup_digitos,
                 assunto,
+                resumo_gabinete,
+                "",
+                extraido.trecho_sugerido,
                 categoria_interna,
                 interessado,
                 orgao_origem,
@@ -354,6 +392,9 @@ def receber_pdfs(
             ),
         )
         processo_id = int(cur.lastrowid)
+        if etiqueta_ids:
+            definir_etiquetas_processo(conn, processo_id, etiqueta_ids, etiqueta_outros_texto)
+
         caminho_rel = _salvar_pdf_disco(settings, processo_id, 1, nome_arquivo, pdf_bytes)
         conn.execute(
             """
@@ -387,6 +428,7 @@ def receber_pdfs(
             {"origem_layout": extraido.origem_layout, "usou_ocr": extraido.usou_ocr},
         )
         if responsavel_id and analista_destino:
+            desc_notif = resumo_gabinete or assunto
             registrar_auditoria(
                 conn,
                 processo_id,
@@ -402,7 +444,7 @@ def receber_pdfs(
                 processo_id=processo_id,
                 tipo="NOVA_DISTRIBUICAO",
                 titulo=f"Novo processo atribuído: {nup}",
-                mensagem=f"{assunto} — Prioridade: {PRIORIDADE_LABELS.get(prioridade, prioridade)}",
+                mensagem=f"{desc_notif} — Prioridade: {PRIORIDADE_LABELS.get(prioridade, prioridade)}",
                 broker=broker,
                 enviar_email=True,
                 prioridade=prioridade,
@@ -478,6 +520,9 @@ def distribuir_ou_reatribuir_processo(
     processo_id: int,
     responsavel_id: int,
     ator_id: int,
+    resumo_gabinete: str | None = None,
+    etiqueta_ids: list[int] | None = None,
+    etiqueta_outros_texto: str | None = None,
     prioridade: str | None = None,
     prazo: str | None = None,
     assunto: str | None = None,
@@ -491,6 +536,16 @@ def distribuir_ou_reatribuir_processo(
     proc = conn.execute("SELECT * FROM processos WHERE id = ?", (processo_id,)).fetchone()
     if proc is None:
         raise ValueError("Processo não encontrado.")
+
+    resumo_final = (
+        resumo_gabinete.strip()
+        if resumo_gabinete is not None
+        else (proc["resumo_gabinete"] or "").strip()
+    )
+    if len(resumo_final) < 3:
+        raise ValueError(
+            "É obrigatório preencher o Resumo / Descrição do Gabinete antes de distribuir o processo."
+        )
 
     analista = _validar_analista_destino(conn, responsavel_id)
     agora = agora_iso()
@@ -522,6 +577,7 @@ def distribuir_ou_reatribuir_processo(
         """
         UPDATE processos SET
             assunto = ?,
+            resumo_gabinete = ?,
             categoria_interna = ?,
             interessado = ?,
             orgao_origem = ?,
@@ -539,6 +595,7 @@ def distribuir_ou_reatribuir_processo(
         """,
         (
             novo_assunto,
+            resumo_final,
             nova_cat,
             novo_inter,
             novo_orgao,
@@ -555,6 +612,14 @@ def distribuir_ou_reatribuir_processo(
             processo_id,
         ),
     )
+
+    if etiqueta_ids is not None:
+        definir_etiquetas_processo(
+            conn,
+            processo_id,
+            etiqueta_ids,
+            etiqueta_outros_texto if etiqueta_outros_texto is not None else proc["etiqueta_outros_texto"],
+        )
 
     acao = "REATRIBUICAO" if foi_reatribuicao else "DISTRIBUICAO"
     resumo = (
@@ -586,6 +651,7 @@ def distribuir_ou_reatribuir_processo(
 
     if anterior_id is None or int(anterior_id) != int(responsavel_id):
         tipo = "PROCESSO_RETORNO" if proc["foi_retorno"] else ("REATRIBUICAO" if foi_reatribuicao else "NOVA_DISTRIBUICAO")
+        desc_notif = resumo_final or novo_assunto
         criar_notificacao(
             conn,
             settings,
@@ -593,7 +659,7 @@ def distribuir_ou_reatribuir_processo(
             processo_id=processo_id,
             tipo=tipo,
             titulo=f"{'Processo reatribuído' if foi_reatribuicao else 'Processo na sua fila'}: {proc['nup']}",
-            mensagem=f"{novo_assunto} — Prioridade: {PRIORIDADE_LABELS.get(nova_prioridade, nova_prioridade)}",
+            mensagem=f"{desc_notif} — Prioridade: {PRIORIDADE_LABELS.get(nova_prioridade, nova_prioridade)}",
             broker=broker,
             enviar_email=True,
             prioridade=nova_prioridade,
@@ -786,7 +852,8 @@ def buscar_processos(
 
     sql = f"""
         SELECT
-            p.id, p.nup, p.nup_digitos, p.assunto, p.categoria_interna, p.interessado,
+            p.id, p.nup, p.nup_digitos, p.assunto, p.resumo_gabinete,
+            p.etiqueta_outros_texto, p.trecho_sugerido, p.categoria_interna, p.interessado,
             p.orgao_origem, p.unidade_atual, p.nivel_acesso, p.prioridade, p.status,
             p.prazo, p.responsavel_id, p.ultimo_responsavel_id, p.qtd_entradas,
             p.foi_retorno, p.data_abertura_suite, p.usou_ocr, p.observacao_atual,
@@ -809,7 +876,11 @@ def buscar_processos(
         LIMIT ?
     """
     rows = conn.execute(sql, [hoje, *params, limite]).fetchall()
-    return [dict(r) for r in rows]
+    itens = [dict(r) for r in rows]
+    mapa_etiq = mapa_etiquetas_por_processos(conn, [int(it["id"]) for it in itens])
+    for it in itens:
+        it["etiquetas"] = mapa_etiq.get(int(it["id"]), [])
+    return itens
 
 
 def obter_processo_detalhe(conn: sqlite3.Connection, processo_id: int) -> dict | None:
@@ -860,6 +931,7 @@ def obter_processo_detalhe(conn: sqlite3.Connection, processo_id: int) -> dict |
 
     proc["arquivos"] = [dict(a) for a in arquivos]
     proc["historico"] = [dict(h) for h in historico]
+    proc["etiquetas"] = obter_etiquetas_processo(conn, processo_id)
     return proc
 
 
