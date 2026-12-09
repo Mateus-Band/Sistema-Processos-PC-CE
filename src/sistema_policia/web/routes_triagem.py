@@ -6,8 +6,12 @@ from fastapi.responses import JSONResponse
 from sistema_policia.parser_suite import extrair_dados_pdf_suite
 from sistema_policia.services.etiquetas import listar_etiquetas, obter_etiquetas_processo
 from sistema_policia.services.processos import (
+    STATUS_LABELS,
     buscar_processos,
+    cancelar_atualizacao_pendente,
+    confirmar_atualizacao_pendente,
     distribuir_ou_reatribuir_processo,
+    listar_atualizacoes_pendentes,
     listar_carga_analistas,
     obter_processo_detalhe,
     receber_pdfs,
@@ -35,6 +39,7 @@ def triagem_page(
     conn = get_db(request)
 
     fila_triagem = buscar_processos(conn, usuario, status="AGUARDANDO_DISTRIBUICAO", limite=150)
+    atualizacoes_pendentes = listar_atualizacoes_pendentes(conn)
     carga = listar_carga_analistas(conn)
     etiquetas = listar_etiquetas(conn, apenas_ativas=True)
     sugerido_id = sugerir_analista_menor_carga(carga)
@@ -54,6 +59,7 @@ def triagem_page(
         "triagem.html",
         {
             "fila_triagem": fila_triagem,
+            "atualizacoes_pendentes": atualizacoes_pendentes,
             "selecionado": selecionado,
             "carga": carga,
             "etiquetas": etiquetas,
@@ -69,6 +75,7 @@ async def triagem_upload(
     csrf_token: str = Form(...),
     arquivos: list[UploadFile] = File(...),
     modo: str = Form(default="lote"),
+    confirmar_atualizacao: str = Form(default="0"),
     nup_manual: str = Form(default=""),
     resumo_gabinete: str = Form(default=""),
     etiqueta_ids: list[int] = Form(default=[]),
@@ -92,10 +99,11 @@ async def triagem_upload(
         return redirect_com_flash("/triagem", "erro", "Selecione ao menos um arquivo PDF.")
 
     modo_norm = (modo or "lote").strip().lower()
+    confirmado = confirmar_atualizacao == "1"
     if modo_norm == "unitario":
         if len(lote) != 1:
             return redirect_com_flash("/triagem", "erro", "A entrada unitária aceita apenas 1 PDF por vez.")
-        if len(resumo_gabinete.strip()) < 3:
+        if not confirmado and len(resumo_gabinete.strip()) < 3:
             return redirect_com_flash(
                 "/triagem",
                 "erro",
@@ -122,13 +130,16 @@ async def triagem_upload(
             int(usuario["id"]),
             dados_manuais=dados_manuais,
             broker=get_broker(request),
+            confirmar_atualizacao=confirmado,
         )
     except ValueError as exc:
         return redirect_com_flash("/triagem", "erro", str(exc))
 
     erros = [r for r in resultados if "erro" in r]
-    ok = [r for r in resultados if "erro" not in r]
+    pendentes_conf = [r for r in resultados if r.get("pendente_confirmacao")]
+    ok = [r for r in resultados if "erro" not in r and not r.get("pendente_confirmacao")]
     retornos = sum(1 for r in ok if r.get("foi_retorno"))
+    mantidos = sum(1 for r in ok if r.get("mantido_com_analista"))
     com_ocr = sum(1 for r in ok if r.get("usou_ocr"))
 
     partes: list[str] = []
@@ -136,16 +147,70 @@ async def triagem_upload(
         msg_ok = f"{len(ok)} PDF(s) processado(s)"
         if retornos:
             msg_ok += f" ({retornos} retorno(s) de NUP)"
+        if mantidos:
+            msg_ok += f" ({mantidos} atualizado(s) mantendo com o analista)"
         if com_ocr:
             msg_ok += f" ({com_ocr} via OCR)"
         partes.append(msg_ok + ".")
+    if pendentes_conf:
+        partes.append(
+            f"{len(pendentes_conf)} processo(s) já catalogado(s) aguardando confirmação (Sim | Cancelar) abaixo."
+        )
     if erros:
         partes.append(f"{len(erros)} arquivo(s) com erro: " + "; ".join(f"{e['arquivo']}: {e['erro']}" for e in erros))
 
-    pendentes = [r["processo_id"] for r in ok if r.get("status") == "AGUARDANDO_DISTRIBUICAO"]
-    destino = f"/triagem?processo_id={pendentes[0]}" if pendentes else "/triagem"
-    tipo = "aviso" if erros and ok else ("erro" if erros and not ok else "sucesso")
+    pendentes_fila = [r["processo_id"] for r in ok if r.get("status") == "AGUARDANDO_DISTRIBUICAO"]
+    destino = f"/triagem?processo_id={pendentes_fila[0]}" if pendentes_fila else "/triagem"
+    tipo = "aviso" if (pendentes_conf or (erros and ok)) else ("erro" if erros and not ok else "sucesso")
     return redirect_com_flash(destino, tipo, " ".join(partes))
+
+
+@router.post("/triagem/pendentes/{pendente_id}/confirmar")
+def triagem_confirmar_pendente(
+    request: Request,
+    pendente_id: int,
+    csrf_token: str = Form(...),
+):
+    usuario = exigir_papeis(request, ("ADMIN", "TRIADOR"))
+    validar_csrf(usuario, csrf_token)
+    try:
+        res = confirmar_atualizacao_pendente(
+            get_db(request),
+            get_settings(request),
+            pendente_id,
+            int(usuario["id"]),
+            broker=get_broker(request),
+        )
+    except ValueError as exc:
+        return redirect_com_flash("/triagem", "erro", str(exc))
+
+    if res.get("status") == "AGUARDANDO_DISTRIBUICAO":
+        return redirect_com_flash(
+            f"/triagem?processo_id={res['processo_id']}",
+            "sucesso",
+            f"Processo {res['nup']} atualizado (v{res['versao']}) e movido para triagem como retorno.",
+        )
+    return redirect_com_flash(
+        "/triagem",
+        "sucesso",
+        f"Processo {res['nup']} atualizado com PDF v{res['versao']} mantendo com o analista atual.",
+    )
+
+
+@router.post("/triagem/pendentes/{pendente_id}/cancelar")
+def triagem_cancelar_pendente(
+    request: Request,
+    pendente_id: int,
+    csrf_token: str = Form(...),
+):
+    usuario = exigir_papeis(request, ("ADMIN", "TRIADOR"))
+    validar_csrf(usuario, csrf_token)
+    cancelar_atualizacao_pendente(get_db(request), get_settings(request), pendente_id)
+    return redirect_com_flash(
+        "/triagem",
+        "sucesso",
+        "Atualização cancelada. O processo existente não foi alterado.",
+    )
 
 
 @router.post("/triagem/processos/{processo_id}/distribuir")
@@ -225,6 +290,12 @@ async def api_preview_pdf(
 
     conn = get_db(request)
     retorno_info: dict = {
+        "ja_catalogado": False,
+        "processo_id_existente": None,
+        "status_atual": "",
+        "status_atual_label": "",
+        "responsavel_atual_nome": "",
+        "versao_atual": 0,
         "foi_retorno": False,
         "qtd_entradas": 1,
         "ultimo_responsavel_id": None,
@@ -237,8 +308,10 @@ async def api_preview_pdf(
     if extraido.nup:
         row = conn.execute(
             """
-            SELECT p.*, COALESCE(r.nome_completo, ur.nome_completo, '') AS ultimo_nome,
-                   COALESCE(p.responsavel_id, p.ultimo_responsavel_id) AS ultimo_id
+            SELECT p.*, COALESCE(r.nome_completo, '') AS resp_atual_nome,
+                   COALESCE(r.nome_completo, ur.nome_completo, '') AS ultimo_nome,
+                   COALESCE(p.responsavel_id, p.ultimo_responsavel_id) AS ultimo_id,
+                   COALESCE((SELECT MAX(pa.versao) FROM processo_arquivos pa WHERE pa.processo_id = p.id), 1) AS versao_atual
             FROM processos p
             LEFT JOIN usuarios r ON r.id = p.responsavel_id
             LEFT JOIN usuarios ur ON ur.id = p.ultimo_responsavel_id
@@ -248,7 +321,14 @@ async def api_preview_pdf(
         ).fetchone()
         if row is not None:
             etiq = obter_etiquetas_processo(conn, int(row["id"]))
+            st = str(row["status"])
             retorno_info = {
+                "ja_catalogado": True,
+                "processo_id_existente": int(row["id"]),
+                "status_atual": st,
+                "status_atual_label": STATUS_LABELS.get(st, st),
+                "responsavel_atual_nome": row["resp_atual_nome"],
+                "versao_atual": int(row["versao_atual"]),
                 "foi_retorno": True,
                 "qtd_entradas": int(row["qtd_entradas"]) + 1,
                 "ultimo_responsavel_id": row["ultimo_id"],

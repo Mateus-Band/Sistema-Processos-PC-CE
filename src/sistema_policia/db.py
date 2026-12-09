@@ -146,6 +146,21 @@ CREATE TABLE IF NOT EXISTS processo_etiquetas (
     PRIMARY KEY (processo_id, etiqueta_id)
 );
 
+CREATE TABLE IF NOT EXISTS atualizacoes_pendentes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    processo_id INTEGER NOT NULL REFERENCES processos(id) ON DELETE CASCADE,
+    usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+    nome_original TEXT NOT NULL,
+    caminho_temp TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    tamanho_bytes INTEGER NOT NULL,
+    num_paginas INTEGER NOT NULL DEFAULT 1,
+    usou_ocr INTEGER NOT NULL DEFAULT 0,
+    dados_extraidos_json TEXT NOT NULL DEFAULT '{}',
+    dados_manuais_json TEXT NOT NULL DEFAULT '{}',
+    criado_em TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_sessoes_expira ON sessoes(expira_em);
 CREATE INDEX IF NOT EXISTS idx_processos_status ON processos(status);
 CREATE INDEX IF NOT EXISTS idx_processos_responsavel ON processos(responsavel_id, status);

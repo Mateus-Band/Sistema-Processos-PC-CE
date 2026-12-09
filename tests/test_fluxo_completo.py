@@ -298,14 +298,27 @@ def test_fluxo_completo_gabinete_pcce(settings_tmp: Settings):
         assert prev_ret["qtd_entradas"] == 2
         assert prev_ret["ultimo_responsavel_id"] == u_a1["id"]
 
-        ret_resp = client_triadora.post(
+        ret_pendente_resp = client_triadora.post(
             "/triagem/upload",
             data={"csrf_token": csrf_tri, "modo": "lote"},
             files=[("arquivos", ("10051011111202610_v2.pdf", pdf_normal_v2, "application/pdf"))],
             follow_redirects=True,
         )
+        assert ret_pendente_resp.status_code == 200
+        assert "aguardando confirmação" in ret_pendente_resp.text
+        pend_row = conn.execute(
+            "SELECT id FROM atualizacoes_pendentes WHERE processo_id = ? ORDER BY id DESC LIMIT 1",
+            (p_norm["id"],),
+        ).fetchone()
+        assert pend_row is not None
+
+        ret_resp = client_triadora.post(
+            f"/triagem/pendentes/{pend_row['id']}/confirmar",
+            data={"csrf_token": csrf_tri},
+            follow_redirects=True,
+        )
         assert ret_resp.status_code == 200
-        assert "1 retorno(s) de NUP" in ret_resp.text
+        assert "movido para triagem como retorno" in ret_resp.text
         assert "Retorno de NUP (2ª entrada no gabinete)" in ret_resp.text
         assert "Selecionar Analista Alfa" in ret_resp.text
 

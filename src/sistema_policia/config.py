@@ -46,6 +46,10 @@ class Settings:
         return self.data_dir / "backups"
 
     @property
+    def pendentes_dir(self) -> Path:
+        return self.data_dir / "pendentes"
+
+    @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024
 
@@ -53,6 +57,7 @@ class Settings:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.pdfs_dir.mkdir(parents=True, exist_ok=True)
         self.backups_dir.mkdir(parents=True, exist_ok=True)
+        self.pendentes_dir.mkdir(parents=True, exist_ok=True)
 
     @classmethod
     def from_env(cls) -> Settings:

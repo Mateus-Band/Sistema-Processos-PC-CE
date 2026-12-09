@@ -11,6 +11,35 @@
   </div>
 </div>
 
+{% if atualizacoes_pendentes %}
+<div class="card" style="border-left:4px solid var(--warn);background:#fffbeb;">
+  <h3>Confirmação de Atualização de Processos Já Catalogados ({{ atualizacoes_pendentes|length }})</h3>
+  {% for pend in atualizacoes_pendentes %}
+  <div class="alert-retorno" style="margin-bottom:8px;">
+    <div>
+      <strong>Processo {{ pend.nup }} já está catalogado. Deseja atualizar as informações?</strong><br>
+      <span class="text-sm">
+        Status: <strong>{{ status_labels.get(pend.status, pend.status) }}</strong>
+        • Responsável: <strong>{{ pend.responsavel_nome or "Fila de triagem" }}</strong>
+        • Versão atual: v{{ pend.versao_atual }}
+        • Novo arquivo: <em>{{ pend.nome_original }}</em> ({{ pend.num_paginas }} pág.)
+      </span>
+    </div>
+    <div class="btn-row">
+      <form method="post" action="/triagem/pendentes/{{ pend.id }}/confirmar" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-ok btn-sm">Sim, atualizar</button>
+      </form>
+      <form method="post" action="/triagem/pendentes/{{ pend.id }}/cancelar" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-secondary btn-sm">Cancelar</button>
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
 <div class="card">
   <div class="tab-bar" role="tablist">
     <button type="button" class="tab-btn active" data-tab-target="painel-unitario">1. Entrada Unitária (1 PDF com resumo obrigatório)</button>
@@ -22,6 +51,7 @@
     <form method="post" action="/triagem/upload" enctype="multipart/form-data" id="form-unitario">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}" id="csrf-unitario">
       <input type="hidden" name="modo" value="unitario">
+      <input type="hidden" name="confirmar_atualizacao" value="0" id="unit_confirmar_atualizacao">
 
       <div class="unitario-grid">
         <div>
@@ -36,10 +66,14 @@
         <div>
           <div id="preview-retorno-alerta" class="alert-retorno" style="display:none;">
             <div>
-              <strong id="preview-retorno-titulo">Retorno de NUP detectado</strong><br>
-              <span id="preview-retorno-desc"></span>
+              <strong id="preview-retorno-titulo">Processo já catalogado, deseja atualizar as informações?</strong><br>
+              <span id="preview-retorno-desc" class="text-sm"></span>
             </div>
-            <button type="button" id="btn-unitario-devolver" class="btn btn-sm" style="display:none;">Selecionar último responsável</button>
+            <div class="btn-row">
+              <button type="button" id="btn-unitario-sim" class="btn btn-ok btn-sm">Sim</button>
+              <button type="button" id="btn-unitario-cancelar" class="btn btn-secondary btn-sm">Cancelar</button>
+              <button type="button" id="btn-unitario-devolver" class="btn btn-sm" style="display:none;">Selecionar último responsável</button>
+            </div>
           </div>
 
           <div class="form-grid">
@@ -113,7 +147,7 @@
           </div>
 
           <div style="margin-top:12px;">
-            <button type="submit" class="btn btn-ok">Catalogar PDF (e Distribuir se selecionado)</button>
+            <button type="submit" id="btn-unitario-submit" class="btn btn-ok">Catalogar PDF (e Distribuir se selecionado)</button>
           </div>
         </div>
       </div>

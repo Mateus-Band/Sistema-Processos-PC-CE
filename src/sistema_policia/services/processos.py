@@ -119,6 +119,235 @@ def _validar_analista_destino(conn: sqlite3.Connection, responsavel_id: int) -> 
     return dict(row)
 
 
+def _aplicar_atualizacao_processo_existente(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    *,
+    existente: sqlite3.Row,
+    pdf_bytes: bytes,
+    nome_arquivo: str,
+    sha256_hex: str,
+    usuario_id: int,
+    dados_extraidos: dict,
+    dados_manuais: dict,
+    broker: NotificationBroker | None = None,
+) -> dict:
+    processo_id = int(existente["id"])
+    nup = str(existente["nup"])
+    assunto = str(existente["assunto"] or dados_extraidos.get("assunto") or "")
+    resumo_manual = (dados_manuais.get("resumo_gabinete") or "").strip()
+    resumo_efetivo = resumo_manual or (existente["resumo_gabinete"] or "").strip()
+
+    resp_id_raw = dados_manuais.get("responsavel_id")
+    responsavel_manual_id: int | None = (
+        int(resp_id_raw) if resp_id_raw not in (None, "", 0, "0") else None
+    )
+    analista_manual = (
+        _validar_analista_destino(conn, responsavel_manual_id)
+        if responsavel_manual_id
+        else None
+    )
+    if responsavel_manual_id and len(resumo_efetivo) < 3:
+        raise ValueError(
+            "É obrigatório preencher o Resumo / Descrição do Gabinete antes de distribuir o processo."
+        )
+
+    prioridade_raw = (
+        dados_manuais.get("prioridade") or dados_extraidos.get("prioridade_sugerida") or "NORMAL"
+    ).strip().upper()
+    prioridade = prioridade_raw if prioridade_raw in PRIORIDADES else "NORMAL"
+    prazo_manual = _validar_prazo(dados_manuais.get("prazo"))
+    prazo_final = prazo_manual or existente["prazo"] or (dados_extraidos.get("prazo_sugerido") or None)
+    observacao = (dados_manuais.get("observacao") or "").strip()
+
+    etiqueta_ids_raw = dados_manuais.get("etiqueta_ids")
+    etiqueta_ids: list[int] | None = (
+        [int(eid) for eid in etiqueta_ids_raw if str(eid).isdigit()]
+        if isinstance(etiqueta_ids_raw, (list, tuple)) and len(etiqueta_ids_raw) > 0
+        else None
+    )
+    etiqueta_outros_texto = (dados_manuais.get("etiqueta_outros_texto") or "").strip()
+
+    agora = agora_iso()
+    versao = int(
+        conn.execute(
+            "SELECT COALESCE(MAX(versao), 0) + 1 FROM processo_arquivos WHERE processo_id = ?",
+            (processo_id,),
+        ).fetchone()[0]
+    )
+    num_paginas = int(dados_extraidos.get("num_paginas") or 1)
+    usou_ocr = bool(dados_extraidos.get("usou_ocr"))
+    texto_ext = str(dados_extraidos.get("texto_extraido") or "")
+    unidade_atual = str(dados_extraidos.get("unidade_atual") or "").strip()
+    trecho_sug = str(dados_extraidos.get("trecho_sugerido") or "")
+
+    caminho_rel = _salvar_pdf_disco(settings, processo_id, versao, nome_arquivo, pdf_bytes)
+    conn.execute(
+        """
+        INSERT INTO processo_arquivos (
+            processo_id, versao, nome_original, caminho_relativo, sha256,
+            tamanho_bytes, num_paginas, usou_ocr, enviado_por_id, criado_em
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            processo_id,
+            versao,
+            Path(nome_arquivo or "processo.pdf").name,
+            caminho_rel,
+            sha256_hex,
+            len(pdf_bytes),
+            num_paginas,
+            1 if usou_ocr else 0,
+            usuario_id,
+            agora,
+        ),
+    )
+
+    novo_texto = (
+        texto_ext
+        if len(texto_ext) >= len(existente["texto_extraido"]) * 0.5
+        else f"{existente['texto_extraido']}\n\n--- Atualização v{versao} ---\n{texto_ext}".strip()
+    )
+    nova_qtd = int(existente["qtd_entradas"]) + 1
+    novo_trecho = trecho_sug or existente["trecho_sugerido"]
+
+    # Decide destino inteligente:
+    # - se houve escolha manual de responsável -> vai para a fila desse analista;
+    # - se já está aberto com algum analista -> mantém com ele e apenas notifica;
+    # - se estava concluído ou aguardando distribuição -> vai para triagem como retorno.
+    em_andamento_com_analista = (
+        existente["status"] in ("NA_FILA", "EM_ANALISE", "AGUARDANDO_RETORNO")
+        and existente["responsavel_id"] is not None
+    )
+
+    if responsavel_manual_id and analista_manual:
+        novo_resp: int | None = responsavel_manual_id
+        novo_status = "NA_FILA"
+        novo_ultimo = responsavel_manual_id
+        foi_retorno_flag = 1
+        acao_aud = "RETORNO_NUP"
+        resumo_aud = f"Retorno do NUP {nup} ({nova_qtd}ª entrada, PDF v{versao}) direcionado para {analista_manual['nome_completo']}."
+        notif_tipo = "PROCESSO_RETORNO"
+        notif_titulo = f"Retorno de processo: {nup}"
+        notif_msg = f"O processo {nup} ({resumo_efetivo or assunto}) retornou ao gabinete e foi direcionado à sua fila."
+        notif_dest: int | None = novo_resp
+    elif em_andamento_com_analista:
+        novo_resp = int(existente["responsavel_id"])
+        novo_status = str(existente["status"])
+        novo_ultimo = existente["ultimo_responsavel_id"] or novo_resp
+        foi_retorno_flag = int(existente["foi_retorno"])
+        acao_aud = "ATUALIZACAO_PDF"
+        resumo_aud = f"PDF atualizado para v{versao} ({num_paginas} pág.) mantendo com o analista atual."
+        notif_tipo = "PDF_ATUALIZADO"
+        notif_titulo = f"PDF atualizado: {nup}"
+        notif_msg = f"Nova versão (v{versao}) anexada ao processo {nup} ({resumo_efetivo or assunto})."
+        notif_dest = novo_resp
+    else:
+        novo_resp = None
+        novo_status = "AGUARDANDO_DISTRIBUICAO"
+        novo_ultimo = existente["responsavel_id"] or existente["ultimo_responsavel_id"]
+        foi_retorno_flag = 1
+        acao_aud = "RETORNO_NUP"
+        resumo_aud = f"Retorno do NUP {nup} ({nova_qtd}ª entrada, PDF v{versao})."
+        notif_tipo = ""
+        notif_titulo = ""
+        notif_msg = ""
+        notif_dest = None
+
+    if observacao:
+        resumo_aud += f" Obs.: {observacao}"
+
+    conn.execute(
+        """
+        UPDATE processos SET
+            resumo_gabinete = ?,
+            trecho_sugerido = ?,
+            unidade_atual = COALESCE(NULLIF(?, ''), unidade_atual),
+            prioridade = CASE WHEN ? != 'NORMAL' THEN ? ELSE prioridade END,
+            prazo = ?,
+            observacao_atual = CASE WHEN ? != '' THEN ? ELSE observacao_atual END,
+            status = ?,
+            responsavel_id = ?,
+            ultimo_responsavel_id = ?,
+            qtd_entradas = ?,
+            foi_retorno = ?,
+            texto_extraido = ?,
+            usou_ocr = MAX(usou_ocr, ?),
+            atualizado_em = ?,
+            distribuido_em = CASE WHEN ? IS NOT NULL THEN COALESCE(distribuido_em, ?) ELSE distribuido_em END,
+            concluido_em = NULL
+        WHERE id = ?
+        """,
+        (
+            resumo_efetivo,
+            novo_trecho,
+            unidade_atual,
+            prioridade,
+            prioridade,
+            prazo_final,
+            observacao,
+            observacao,
+            novo_status,
+            novo_resp,
+            novo_ultimo,
+            nova_qtd,
+            foi_retorno_flag,
+            novo_texto,
+            1 if usou_ocr else 0,
+            agora,
+            novo_resp,
+            agora,
+            processo_id,
+        ),
+    )
+    if etiqueta_ids is not None:
+        definir_etiquetas_processo(conn, processo_id, etiqueta_ids, etiqueta_outros_texto)
+
+    registrar_auditoria(
+        conn,
+        processo_id,
+        usuario_id,
+        acao_aud,
+        resumo_aud,
+        {
+            "versao": versao,
+            "qtd_entradas": nova_qtd,
+            "responsavel_id": novo_resp,
+            "ultimo_responsavel_id": novo_ultimo,
+        },
+    )
+    sync_processo_fts(conn, processo_id)
+
+    if notif_dest is not None:
+        criar_notificacao(
+            conn,
+            settings,
+            usuario_id=notif_dest,
+            processo_id=processo_id,
+            tipo=notif_tipo,
+            titulo=notif_titulo,
+            mensagem=notif_msg,
+            broker=broker,
+            enviar_email=True,
+            prioridade=prioridade if novo_status == "NA_FILA" else str(existente["prioridade"]),
+        )
+
+    conn.commit()
+    return {
+        "arquivo": nome_arquivo,
+        "processo_id": processo_id,
+        "nup": nup,
+        "versao": versao,
+        "foi_retorno": bool(foi_retorno_flag),
+        "mantido_com_analista": em_andamento_com_analista and not responsavel_manual_id,
+        "qtd_entradas": nova_qtd,
+        "status": novo_status,
+        "prioridade": str(existente["prioridade"] if prioridade == "NORMAL" else prioridade),
+        "usou_ocr": usou_ocr,
+        "pendente_confirmacao": False,
+    }
+
+
 def receber_pdfs(
     conn: sqlite3.Connection,
     settings: Settings,
@@ -127,8 +356,9 @@ def receber_pdfs(
     *,
     dados_manuais: dict | None = None,
     broker: NotificationBroker | None = None,
+    confirmar_atualizacao: bool = False,
 ) -> list[dict]:
-    """Processa 1 ou mais PDFs vindos do Suite, cataloga novos NUPs e detecta retornos."""
+    """Processa 1 ou mais PDFs vindos do Suite, cataloga novos NUPs e retém existentes sem confirmação."""
     if not arquivos:
         raise ValueError("Nenhum arquivo PDF enviado.")
     if dados_manuais and len(arquivos) > 1:
@@ -206,143 +436,67 @@ def receber_pdfs(
         ).fetchone()
 
         if existente is not None:
-            resumo_efetivo = resumo_gabinete or (existente["resumo_gabinete"] or "").strip()
-            if responsavel_id and len(resumo_efetivo) < 3:
-                raise ValueError(
-                    "É obrigatório preencher o Resumo / Descrição do Gabinete antes de distribuir o processo."
+            dados_ext_dict = {
+                "assunto": extraido.assunto,
+                "unidade_atual": extraido.unidade_atual,
+                "prioridade_sugerida": extraido.prioridade_sugerida,
+                "prazo_sugerido": extraido.prazo_sugerido,
+                "trecho_sugerido": extraido.trecho_sugerido,
+                "texto_extraido": extraido.texto_extraido,
+                "num_paginas": extraido.num_paginas,
+                "usou_ocr": extraido.usou_ocr,
+            }
+            if not confirmar_atualizacao:
+                nome_temp = f"pend_{secrets.token_hex(8)}.pdf"
+                (settings.pendentes_dir / nome_temp).write_bytes(pdf_bytes)
+                cur_pend = conn.execute(
+                    """
+                    INSERT INTO atualizacoes_pendentes (
+                        processo_id, usuario_id, nome_original, caminho_temp, sha256,
+                        tamanho_bytes, num_paginas, usou_ocr, dados_extraidos_json,
+                        dados_manuais_json, criado_em
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        int(existente["id"]),
+                        usuario_id,
+                        Path(nome_arquivo or "processo.pdf").name,
+                        nome_temp,
+                        sha256_hex,
+                        len(pdf_bytes),
+                        extraido.num_paginas,
+                        1 if extraido.usou_ocr else 0,
+                        json.dumps(dados_ext_dict, ensure_ascii=False),
+                        json.dumps(dados_comuns, ensure_ascii=False),
+                        agora,
+                    ),
                 )
+                pend_id = int(cur_pend.lastrowid)
+                conn.commit()
+                resultados.append(
+                    {
+                        "arquivo": nome_arquivo,
+                        "processo_id": int(existente["id"]),
+                        "nup": nup,
+                        "pendente_confirmacao": True,
+                        "pendente_id": pend_id,
+                    }
+                )
+                continue
 
-            processo_id = int(existente["id"])
-            versao = int(
-                conn.execute(
-                    "SELECT COALESCE(MAX(versao), 0) + 1 FROM processo_arquivos WHERE processo_id = ?",
-                    (processo_id,),
-                ).fetchone()[0]
-            )
-            caminho_rel = _salvar_pdf_disco(settings, processo_id, versao, nome_arquivo, pdf_bytes)
-            conn.execute(
-                """
-                INSERT INTO processo_arquivos (
-                    processo_id, versao, nome_original, caminho_relativo, sha256,
-                    tamanho_bytes, num_paginas, usou_ocr, enviado_por_id, criado_em
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    processo_id,
-                    versao,
-                    Path(nome_arquivo or "processo.pdf").name,
-                    caminho_rel,
-                    sha256_hex,
-                    len(pdf_bytes),
-                    extraido.num_paginas,
-                    1 if extraido.usou_ocr else 0,
-                    usuario_id,
-                    agora,
-                ),
-            )
-
-            ultimo_resp = existente["responsavel_id"] or existente["ultimo_responsavel_id"]
-            novo_resp = responsavel_id if responsavel_id else None
-            novo_status = "NA_FILA" if novo_resp else "AGUARDANDO_DISTRIBUICAO"
-            novo_ultimo = novo_resp if novo_resp else ultimo_resp
-            novo_texto = (
-                extraido.texto_extraido
-                if len(extraido.texto_extraido) >= len(existente["texto_extraido"]) * 0.5
-                else f"{existente['texto_extraido']}\n\n--- Retorno v{versao} ---\n{extraido.texto_extraido}".strip()
-            )
-            nova_qtd = int(existente["qtd_entradas"]) + 1
-            novo_trecho = extraido.trecho_sugerido or existente["trecho_sugerido"]
-
-            conn.execute(
-                """
-                UPDATE processos SET
-                    resumo_gabinete = ?,
-                    trecho_sugerido = ?,
-                    unidade_atual = COALESCE(NULLIF(?, ''), unidade_atual),
-                    prioridade = CASE WHEN ? != 'NORMAL' THEN ? ELSE prioridade END,
-                    prazo = COALESCE(?, prazo),
-                    observacao_atual = CASE WHEN ? != '' THEN ? ELSE observacao_atual END,
-                    status = ?,
-                    responsavel_id = ?,
-                    ultimo_responsavel_id = ?,
-                    qtd_entradas = ?,
-                    foi_retorno = 1,
-                    texto_extraido = ?,
-                    usou_ocr = MAX(usou_ocr, ?),
-                    atualizado_em = ?,
-                    distribuido_em = CASE WHEN ? IS NOT NULL THEN ? ELSE distribuido_em END,
-                    concluido_em = NULL
-                WHERE id = ?
-                """,
-                (
-                    resumo_efetivo,
-                    novo_trecho,
-                    unidade_atual,
-                    prioridade,
-                    prioridade,
-                    prazo,
-                    observacao,
-                    observacao,
-                    novo_status,
-                    novo_resp,
-                    novo_ultimo,
-                    nova_qtd,
-                    novo_texto,
-                    1 if extraido.usou_ocr else 0,
-                    agora,
-                    novo_resp,
-                    agora,
-                    processo_id,
-                ),
-            )
-            if etiqueta_ids is not None:
-                definir_etiquetas_processo(conn, processo_id, etiqueta_ids, etiqueta_outros_texto)
-
-            resumo_ret = f"Retorno do NUP {nup} ({nova_qtd}ª entrada, PDF v{versao})."
-            if observacao:
-                resumo_ret += f" Obs.: {observacao}"
-            registrar_auditoria(
-                conn,
-                processo_id,
-                usuario_id,
-                "RETORNO_NUP",
-                resumo_ret,
-                {
-                    "versao": versao,
-                    "qtd_entradas": nova_qtd,
-                    "responsavel_id": novo_resp,
-                    "ultimo_responsavel_id": novo_ultimo,
-                },
-            )
-            sync_processo_fts(conn, processo_id)
-
-            if novo_resp and analista_destino:
-                desc_notif = resumo_efetivo or assunto
-                criar_notificacao(
+            resultados.append(
+                _aplicar_atualizacao_processo_existente(
                     conn,
                     settings,
-                    usuario_id=novo_resp,
-                    processo_id=processo_id,
-                    tipo="PROCESSO_RETORNO",
-                    titulo=f"Retorno de processo: {nup}",
-                    mensagem=f"O processo {nup} ({desc_notif}) retornou ao gabinete e foi direcionado à sua fila.",
+                    existente=existente,
+                    pdf_bytes=pdf_bytes,
+                    nome_arquivo=nome_arquivo,
+                    sha256_hex=sha256_hex,
+                    usuario_id=usuario_id,
+                    dados_extraidos=dados_ext_dict,
+                    dados_manuais=dados_comuns,
                     broker=broker,
-                    enviar_email=True,
-                    prioridade=prioridade,
                 )
-
-            conn.commit()
-            resultados.append(
-                {
-                    "arquivo": nome_arquivo,
-                    "processo_id": processo_id,
-                    "nup": nup,
-                    "foi_retorno": True,
-                    "qtd_entradas": nova_qtd,
-                    "status": novo_status,
-                    "prioridade": prioridade,
-                    "usou_ocr": extraido.usou_ocr,
-                }
             )
             continue
 
@@ -993,3 +1147,109 @@ def listar_auditoria_recente(conn: sqlite3.Connection, limite: int = 120) -> lis
         (limite,),
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+def listar_atualizacoes_pendentes(conn: sqlite3.Connection) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT
+            ap.id,
+            ap.processo_id,
+            ap.nome_original,
+            ap.num_paginas,
+            ap.usou_ocr,
+            ap.criado_em,
+            p.nup,
+            p.resumo_gabinete,
+            p.assunto,
+            p.status,
+            COALESCE(r.nome_completo, '') AS responsavel_nome,
+            COALESCE((SELECT MAX(pa.versao) FROM processo_arquivos pa WHERE pa.processo_id = p.id), 1) AS versao_atual
+        FROM atualizacoes_pendentes ap
+        JOIN processos p ON p.id = ap.processo_id
+        LEFT JOIN usuarios r ON r.id = p.responsavel_id
+        ORDER BY ap.id DESC
+        """
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _resolver_caminho_pendente(settings: Settings, caminho_temp: str) -> Path:
+    base = settings.pendentes_dir.resolve()
+    alvo = (base / caminho_temp).resolve()
+    if not str(alvo).startswith(str(base)):
+        raise ValueError("Caminho de arquivo temporário inválido.")
+    return alvo
+
+
+def confirmar_atualizacao_pendente(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    pendente_id: int,
+    ator_id: int,
+    *,
+    broker: NotificationBroker | None = None,
+) -> dict:
+    pend = conn.execute(
+        "SELECT * FROM atualizacoes_pendentes WHERE id = ?",
+        (pendente_id,),
+    ).fetchone()
+    if pend is None:
+        raise ValueError("Solicitação de atualização não encontrada ou já processada.")
+
+    existente = conn.execute(
+        "SELECT * FROM processos WHERE id = ?",
+        (int(pend["processo_id"]),),
+    ).fetchone()
+    if existente is None:
+        raise ValueError("Processo original não encontrado.")
+
+    caminho = _resolver_caminho_pendente(settings, str(pend["caminho_temp"]))
+    if not caminho.is_file():
+        raise ValueError("Arquivo temporário da atualização não está mais disponível.")
+    pdf_bytes = caminho.read_bytes()
+
+    dados_ext = json.loads(pend["dados_extraidos_json"] or "{}")
+    dados_man = json.loads(pend["dados_manuais_json"] or "{}")
+
+    resultado = _aplicar_atualizacao_processo_existente(
+        conn,
+        settings,
+        existente=existente,
+        pdf_bytes=pdf_bytes,
+        nome_arquivo=str(pend["nome_original"]),
+        sha256_hex=str(pend["sha256"]),
+        usuario_id=ator_id,
+        dados_extraidos=dados_ext,
+        dados_manuais=dados_man,
+        broker=broker,
+    )
+
+    conn.execute("DELETE FROM atualizacoes_pendentes WHERE id = ?", (pendente_id,))
+    conn.commit()
+    try:
+        caminho.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return resultado
+
+
+def cancelar_atualizacao_pendente(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    pendente_id: int,
+) -> bool:
+    pend = conn.execute(
+        "SELECT id, caminho_temp FROM atualizacoes_pendentes WHERE id = ?",
+        (pendente_id,),
+    ).fetchone()
+    if pend is None:
+        return False
+    try:
+        caminho = _resolver_caminho_pendente(settings, str(pend["caminho_temp"]))
+        caminho.unlink(missing_ok=True)
+    except (ValueError, OSError):
+        pass
+    conn.execute("DELETE FROM atualizacoes_pendentes WHERE id = ?", (pendente_id,))
+    conn.commit()
+    return True

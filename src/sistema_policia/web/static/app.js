@@ -145,6 +145,15 @@
 
     var lastBlobUrl = null;
     var ultimoTrecho = "";
+    var confirmarInput = document.getElementById("unit_confirmar_atualizacao");
+    var btnSubmitUnit = document.getElementById("btn-unitario-submit");
+    var formUnit = document.getElementById("form-unitario");
+    var retornoBox = document.getElementById("preview-retorno-alerta");
+    var retornoTitulo = document.getElementById("preview-retorno-titulo");
+    var retornoDesc = document.getElementById("preview-retorno-desc");
+    var btnSim = document.getElementById("btn-unitario-sim");
+    var btnCancelar = document.getElementById("btn-unitario-cancelar");
+    var btnDevolver = document.getElementById("btn-unitario-devolver");
 
     var btnTrechoUnit = document.getElementById("btn-usar-trecho-unit");
     var resumoUnit = document.getElementById("unit_resumo");
@@ -157,10 +166,39 @@
       });
     }
 
+    function resetarUnitario() {
+      if (lastBlobUrl) {
+        URL.revokeObjectURL(lastBlobUrl);
+        lastBlobUrl = null;
+      }
+      if (formUnit) formUnit.reset();
+      if (confirmarInput) confirmarInput.value = "0";
+      if (frameEl) {
+        frameEl.src = "";
+        frameEl.style.display = "none";
+      }
+      if (statusEl) statusEl.textContent = "Operação cancelada.";
+      if (retornoBox) retornoBox.style.display = "none";
+      if (btnTrechoUnit) btnTrechoUnit.style.display = "none";
+      if (btnSubmitUnit) {
+        btnSubmitUnit.disabled = false;
+        btnSubmitUnit.textContent = "Catalogar PDF (e Distribuir se selecionado)";
+      }
+    }
+
+    if (btnCancelar) {
+      btnCancelar.addEventListener("click", resetarUnitario);
+    }
+
     async function processarArquivo(file) {
       if (!file) return;
       if (lastBlobUrl) {
         URL.revokeObjectURL(lastBlobUrl);
+      }
+      if (confirmarInput) confirmarInput.value = "0";
+      if (btnSubmitUnit) {
+        btnSubmitUnit.disabled = false;
+        btnSubmitUnit.textContent = "Catalogar PDF (e Distribuir se selecionado)";
       }
       lastBlobUrl = URL.createObjectURL(file);
       if (frameEl) {
@@ -191,9 +229,6 @@
         var assuntoEl = document.getElementById("unit_assunto_suite");
         var prioEl = document.getElementById("unit_prioridade");
         var prazoEl = document.getElementById("unit_prazo");
-        var retornoBox = document.getElementById("preview-retorno-alerta");
-        var retornoDesc = document.getElementById("preview-retorno-desc");
-        var btnDevolver = document.getElementById("btn-unitario-devolver");
         var selectResp = document.getElementById("responsavel_id_upload");
 
         if (nupEl) nupEl.value = data.nup || "";
@@ -208,14 +243,35 @@
           btnTrechoUnit.style.display = ultimoTrecho ? "inline-flex" : "none";
         }
 
-        if (data.foi_retorno && retornoBox) {
+        if (data.ja_catalogado && retornoBox) {
           retornoBox.style.display = "flex";
-          if (retornoDesc) {
-            retornoDesc.textContent = "Entrada nº " + data.qtd_entradas + " para este NUP." +
-              (data.ultimo_responsavel_nome ? " Último responsável: " + data.ultimo_responsavel_nome : "");
+          if (retornoTitulo) {
+            retornoTitulo.textContent = "Processo " + data.nup + " já catalogado, deseja atualizar as informações?";
           }
-          if (resumoUnit && !resumoUnit.value && data.resumo_existente) {
-            resumoUnit.value = data.resumo_existente;
+          if (retornoDesc) {
+            retornoDesc.textContent = "Status: " + (data.status_atual_label || data.status_atual) +
+              " • Responsável: " + (data.responsavel_atual_nome || "Fila de triagem") +
+              " • Versão atual: v" + data.versao_atual;
+          }
+          if (btnSubmitUnit) {
+            btnSubmitUnit.disabled = true;
+            btnSubmitUnit.textContent = "Confirme Sim ou Cancelar acima";
+          }
+          if (btnSim) {
+            btnSim.style.display = "inline-flex";
+            btnSim.onclick = function () {
+              if (confirmarInput) confirmarInput.value = "1";
+              if (resumoUnit && !resumoUnit.value && data.resumo_existente) {
+                resumoUnit.value = data.resumo_existente;
+              }
+              if (btnSubmitUnit) {
+                btnSubmitUnit.disabled = false;
+                btnSubmitUnit.textContent = "Confirmar Atualização do PDF";
+              }
+              if (retornoDesc) {
+                retornoDesc.textContent = "Atualização confirmada. Revise os campos e clique em 'Confirmar Atualização do PDF'.";
+              }
+            };
           }
           if (btnDevolver && selectResp && data.ultimo_responsavel_id) {
             btnDevolver.style.display = "inline-flex";
