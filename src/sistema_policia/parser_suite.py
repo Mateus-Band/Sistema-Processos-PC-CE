@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from datetime import date
 from functools import lru_cache
+from pathlib import Path
+from typing import Any
 
 import pymupdf as fitz
 
@@ -101,18 +105,56 @@ def _mapear_nivel_acesso(valor: str) -> str:
     return valor.strip() or "Normal"
 
 
-@lru_cache(maxsize=1)
-def _idioma_tesseract_disponivel() -> str:
-    tesseract_bin = shutil.which("tesseract")
-    if not tesseract_bin:
+def _subprocess_kwargs() -> dict[str, Any]:
+    """Suprime janela de console ao chamar executáveis externos no Windows."""
+    if sys.platform == "win32":
+        return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+    return {}
+
+
+def encontrar_tesseract() -> str | None:
+    """Localiza o binário do Tesseract via TESSERACT_CMD, PATH ou instalação padrão no Windows."""
+    cmd_env = os.getenv("TESSERACT_CMD", "").strip().strip('"')
+    if cmd_env:
+        candidato_env = Path(cmd_env)
+        if candidato_env.is_file():
+            return str(candidato_env)
+        resolvido_env = shutil.which(cmd_env)
+        if resolvido_env:
+            return resolvido_env
+
+    no_path = shutil.which("tesseract")
+    if no_path:
+        return no_path
+
+    if sys.platform == "win32":
+        candidatos = [
+            Path(os.getenv("ProgramFiles", r"C:\Program Files")) / "Tesseract-OCR" / "tesseract.exe",
+            Path(os.getenv("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Tesseract-OCR" / "tesseract.exe",
+        ]
+        local_app = os.getenv("LOCALAPPDATA")
+        if local_app:
+            candidatos.append(Path(local_app) / "Programs" / "Tesseract-OCR" / "tesseract.exe")
+        for candidato in candidatos:
+            if candidato.is_file():
+                return str(candidato)
+
+    return None
+
+
+@lru_cache(maxsize=4)
+def _idioma_tesseract_disponivel(tesseract_bin: str | None = None) -> str:
+    binario = tesseract_bin or encontrar_tesseract()
+    if not binario:
         return "eng"
     try:
         proc = subprocess.run(
-            [tesseract_bin, "--list-langs"],
+            [binario, "--list-langs"],
             capture_output=True,
             text=True,
             timeout=5,
             check=False,
+            **_subprocess_kwargs(),
         )
         langs = {line.strip().lower() for line in proc.stdout.splitlines() if line.strip()}
         if "por" in langs:
@@ -132,6 +174,7 @@ def _executar_ocr_pagina(page: fitz.Page, tesseract_bin: str, lang: str) -> str:
             capture_output=True,
             timeout=30,
             check=False,
+            **_subprocess_kwargs(),
         )
         if proc.returncode == 0:
             return proc.stdout.decode("utf-8", errors="replace")
@@ -461,9 +504,9 @@ def extrair_dados_pdf_suite(pdf_bytes: bytes, filename: str = "") -> DadosExtrai
 
         usou_ocr = False
         if len(amostra_util) < 40:
-            tesseract_bin = shutil.which("tesseract")
+            tesseract_bin = encontrar_tesseract()
             if tesseract_bin:
-                lang = _idioma_tesseract_disponivel()
+                lang = _idioma_tesseract_disponivel(tesseract_bin)
                 ocr_pages: list[str] = []
                 for idx in range(min(num_paginas, _MAX_OCR_PAGES)):
                     ocr_txt = _executar_ocr_pagina(doc[idx], tesseract_bin, lang)

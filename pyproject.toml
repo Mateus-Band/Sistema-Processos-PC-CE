@@ -1,6 +1,6 @@
 [project]
 name = "sistema-policia"
-version = "1.0.0"
+version = "1.0.1"
 description = "Catalogador e distribuidor interno de processos administrativos do Suite para o Gabinete da PCCE"
 readme = "README.md"
 authors = [
@@ -11,7 +11,9 @@ dependencies = [
     "fastapi>=0.165.2",
     "jinja2>=3.1.6",
     "pymupdf>=2.2",
+    "python-dotenv>=1.2.4",
     "python-multipart>=0.0.34",
+    "tzdata>=2026.6",
     "uvicorn[standard]>=0.56.0",
 ]
 

@@ -5,7 +5,7 @@ import sys
 
 import uvicorn
 
-from sistema_policia.config import Settings
+from sistema_policia.config import Settings, carregar_env
 from sistema_policia.db import criar_backup_seguro
 from sistema_policia.web.app import create_app
 
@@ -21,6 +21,7 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("backup", help="Gera backup consistente do banco e dos PDFs em tar.gz")
 
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
+    carregar_env()
     settings = Settings.from_env()
 
     if args.comando == "backup":

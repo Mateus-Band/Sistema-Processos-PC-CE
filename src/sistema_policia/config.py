@@ -4,6 +4,16 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from dotenv import load_dotenv
+
+
+def carregar_env(env_path: Path | None = None) -> bool:
+    """Carrega variáveis do arquivo .env local sem sobrescrever o ambiente já definido."""
+    alvo = env_path if env_path is not None else Path.cwd() / ".env"
+    if not alvo.is_file():
+        return False
+    return bool(load_dotenv(dotenv_path=alvo, override=False))
+
 
 def _env_bool(name: str, default: bool) -> bool:
     raw = os.getenv(name)
