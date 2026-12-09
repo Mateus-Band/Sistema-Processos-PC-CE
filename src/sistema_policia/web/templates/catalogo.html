@@ -3,14 +3,34 @@
 {% block content %}
 <div class="page-header">
   <h1>Catálogo e Busca nos Processos</h1>
+  <span class="muted text-sm">Dica: pressione <kbd class="kbd-hint kbd-dark">Ctrl+K</kbd> em qualquer tela para buscar rapidamente.</span>
 </div>
 
 <div class="card">
-  <form method="get" action="/catalogo" class="form-grid">
+  <form method="get" action="/catalogo" id="form-catalogo" class="form-grid">
     <div class="full">
-      <label for="q_cat">Busca por NUP, interessado, assunto ou texto completo dentro do PDF (aceita busca sem acentos)</label>
-      <input type="text" id="q_cat" name="q" value="{{ q }}" placeholder="Ex: 10051.012345/2026-01, readaptacao, matricula, COGEP...">
+      <label for="q_cat">Busca inteligente (NUP completo ou parcial, resumo, interessado, etiquetas ou texto completo do PDF)</label>
+      <input type="text" id="q_cat" name="q" value="{{ q }}" placeholder="Ex: 041782, readaptacao, matricula, MP, COGEP..." autofocus>
     </div>
+
+    {% if etiquetas_ativas %}
+    <div class="full">
+      <label>Filtrar por Etiqueta</label>
+      <div class="tag-picker">
+        <label class="tag-chip" style="--tag-color: var(--navy);">
+          <input type="radio" name="etiqueta_id" value="" class="auto-submit-cat" {% if not etiqueta_filtro %}checked{% endif %}>
+          <span>Todas</span>
+        </label>
+        {% for et in etiquetas_ativas %}
+        <label class="tag-chip" style="--tag-color: {{ et.cor }};">
+          <input type="radio" name="etiqueta_id" value="{{ et.id }}" class="auto-submit-cat" {% if etiqueta_filtro == et.id %}checked{% endif %}>
+          <span>{{ et.nome }}</span>
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
     <div>
       <label for="st_cat">Status</label>
       <select id="st_cat" name="status">
@@ -40,10 +60,46 @@
       </select>
     </div>
     {% endif %}
-    <div class="btn-row" style="align-items:flex-end;">
-      <label style="display:inline-flex;align-items:center;gap:6px;margin:0;">
-        <input type="checkbox" name="atrasados" value="1" {% if atrasados %}checked{% endif %}> Apenas atrasados
-      </label>
+    <div>
+      <label for="prazo_cat">Situação do Prazo</label>
+      <select id="prazo_cat" name="prazo_filtro">
+        <option value="">Qualquer prazo</option>
+        <option value="vencidos" {% if prazo_filtro == 'vencidos' or atrasados %}selected{% endif %}>Vencidos</option>
+        <option value="hoje" {% if prazo_filtro == 'hoje' %}selected{% endif %}>Vence hoje</option>
+        <option value="3d" {% if prazo_filtro == '3d' %}selected{% endif %}>Vence nos próximos 3 dias</option>
+        <option value="sem_prazo" {% if prazo_filtro == 'sem_prazo' %}selected{% endif %}>Sem prazo definido</option>
+      </select>
+    </div>
+    <div>
+      <label for="per_cat">Período de Entrada</label>
+      <select id="per_cat" name="periodo">
+        <option value="">Qualquer data</option>
+        <option value="hoje" {% if periodo_filtro == 'hoje' %}selected{% endif %}>Hoje</option>
+        <option value="7d" {% if periodo_filtro == '7d' %}selected{% endif %}>Últimos 7 dias</option>
+        <option value="30d" {% if periodo_filtro == '30d' %}selected{% endif %}>Últimos 30 dias</option>
+        <option value="mes" {% if periodo_filtro == 'mes' %}selected{% endif %}>Este mês</option>
+      </select>
+    </div>
+    <div>
+      <label for="ord_cat">Ordenar por</label>
+      <select id="ord_cat" name="ordem">
+        <option value="" {% if not ordem_filtro %}selected{% endif %}>Automático (Relevância na busca / Prioridade)</option>
+        <option value="relevancia" {% if ordem_filtro == 'relevancia' %}selected{% endif %}>Relevância (BM25)</option>
+        <option value="prioridade" {% if ordem_filtro == 'prioridade' %}selected{% endif %}>Prioridade (Fura-fila)</option>
+        <option value="prazo" {% if ordem_filtro == 'prazo' %}selected{% endif %}>Prazo mais próximo</option>
+        <option value="recentes" {% if ordem_filtro == 'recentes' %}selected{% endif %}>Entradas mais recentes</option>
+      </select>
+    </div>
+    <div>
+      <label for="dt_ini">De (entrada)</label>
+      <input type="date" id="dt_ini" name="data_inicio" value="{{ data_inicio }}">
+    </div>
+    <div>
+      <label for="dt_fim">Até (entrada)</label>
+      <input type="date" id="dt_fim" name="data_fim" value="{{ data_fim }}">
+    </div>
+
+    <div class="btn-row" style="align-items:center;">
       <label style="display:inline-flex;align-items:center;gap:6px;margin:0;">
         <input type="checkbox" name="retornos" value="1" {% if retornos %}checked{% endif %}> Apenas retornos de NUP
       </label>
@@ -61,7 +117,7 @@
     <thead>
       <tr>
         <th>NUP</th>
-        <th>Assunto / Interessado</th>
+        <th>Resumo / Assunto / Trecho Encontrado</th>
         <th>Responsável</th>
         <th>Prioridade</th>
         <th>Prazo</th>
@@ -71,12 +127,18 @@
     </thead>
     <tbody>
       {% for p in processos %}
+      {% set ph = prazo_humano(p.prazo, p.status) %}
       <tr>
         <td>
-          <strong>{{ p.nup }}</strong>
-          {% if p.foi_retorno %}<span class="badge badge-retorno">Retorno {{ p.qtd_entradas }}ª</span>{% endif %}
-          {% if p.nivel_acesso in ('Restrito', 'Sigiloso') %}<span class="badge badge-restrito">{{ p.nivel_acesso }}</span>{% endif %}
-          {% if p.usou_ocr %}<span class="badge badge-info">OCR</span>{% endif %}
+          <div class="nup-wrap">
+            <span class="nup-code">{{ p.nup }}</span>
+            <button type="button" class="btn-copy-nup" data-nup="{{ p.nup }}" title="Copiar NUP">Copiar</button>
+          </div>
+          <div class="btn-row" style="margin-top:4px;">
+            {% if p.foi_retorno %}<span class="badge badge-retorno">Retorno {{ p.qtd_entradas }}ª</span>{% endif %}
+            {% if p.nivel_acesso in ('Restrito', 'Sigiloso') %}<span class="badge badge-restrito">{{ p.nivel_acesso }}</span>{% endif %}
+            {% if p.usou_ocr %}<span class="badge badge-info">OCR</span>{% endif %}
+          </div>
         </td>
         <td>
           <div><strong>{{ p.resumo_gabinete or p.assunto }}</strong></div>
@@ -90,6 +152,12 @@
             {% endfor %}
           </div>
           {% endif %}
+          {% if p.snippet_html %}
+          <div class="search-snippet">
+            <span class="badge badge-normal">{{ p.match_campo or "Encontrado" }}</span>
+            <span>{{ p.snippet_html | safe }}</span>
+          </div>
+          {% endif %}
           {% if p.categoria_interna %}<span class="badge badge-info">{{ p.categoria_interna }}</span>{% endif %}
           <div class="muted text-sm">{{ p.interessado or "—" }} • {{ p.orgao_origem or "—" }}</div>
         </td>
@@ -97,13 +165,9 @@
         <td><span class="badge badge-{{ p.prioridade|lower }}">{{ prioridade_labels.get(p.prioridade, p.prioridade) }}</span></td>
         <td>
           {% if p.prazo %}
-            {% if p.esta_atrasado %}
-              <span class="badge badge-urgente">{{ p.prazo|data_br }}</span>
-            {% else %}
-              {{ p.prazo|data_br }}
-            {% endif %}
+            <span class="badge badge-{{ ph.classe }}">{{ ph.texto }}</span>
           {% else %}
-            —
+            <span class="muted">Sem prazo</span>
           {% endif %}
         </td>
         <td>{{ status_labels.get(p.status, p.status) }}</td>

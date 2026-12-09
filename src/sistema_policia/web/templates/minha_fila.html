@@ -36,11 +36,17 @@
     </thead>
     <tbody>
       {% for p in processos %}
+      {% set ph = prazo_humano(p.prazo, p.status) %}
       <tr>
         <td>
-          <strong>{{ p.nup }}</strong>
-          {% if p.foi_retorno %}<span class="badge badge-retorno">Retorno {{ p.qtd_entradas }}ª</span>{% endif %}
-          {% if p.nivel_acesso in ('Restrito', 'Sigiloso') %}<span class="badge badge-restrito">{{ p.nivel_acesso }}</span>{% endif %}
+          <div class="nup-wrap">
+            <span class="nup-code">{{ p.nup }}</span>
+            <button type="button" class="btn-copy-nup" data-nup="{{ p.nup }}" title="Copiar NUP">Copiar</button>
+          </div>
+          <div class="btn-row" style="margin-top:4px;">
+            {% if p.foi_retorno %}<span class="badge badge-retorno">Retorno {{ p.qtd_entradas }}ª</span>{% endif %}
+            {% if p.nivel_acesso in ('Restrito', 'Sigiloso') %}<span class="badge badge-restrito">{{ p.nivel_acesso }}</span>{% endif %}
+          </div>
         </td>
         <td>
           <div><strong>{{ p.resumo_gabinete or p.assunto }}</strong></div>
@@ -60,11 +66,7 @@
         <td><span class="badge badge-{{ p.prioridade|lower }}">{{ prioridade_labels.get(p.prioridade, p.prioridade) }}</span></td>
         <td>
           {% if p.prazo %}
-            {% if p.esta_atrasado %}
-              <span class="badge badge-urgente">Vencido: {{ p.prazo|data_br }}</span>
-            {% else %}
-              {{ p.prazo|data_br }}
-            {% endif %}
+            <span class="badge badge-{{ ph.classe }}">{{ ph.texto }}</span>
           {% else %}
             <span class="muted">Sem prazo</span>
           {% endif %}

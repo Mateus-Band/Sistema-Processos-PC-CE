@@ -118,10 +118,12 @@
       </thead>
       <tbody>
         {% for a in carga %}
+        {% set cn = carga_nivel(a.total_abertos, a.total_atrasados, a.total_urgentes) %}
         <tr>
           <td>
             <a href="/painel?responsavel_id={{ a.id }}"><strong>{{ a.nome_completo }}</strong></a>
             <div class="muted text-sm">Fila: {{ a.total_na_fila }} • Análise: {{ a.total_em_analise }} • Aguard.: {{ a.total_aguardando_retorno }}</div>
+            <div class="load-bar"><div class="load-fill {{ cn.classe }}" style="width:{{ cn.pct }}%;"></div></div>
           </td>
           <td>
             {% if usuario.papel == 'TRIADOR' or modo_edicao %}
@@ -170,10 +172,12 @@
       </thead>
       <tbody>
         {% for p in processos_destaque %}
+        {% set ph = prazo_humano(p.prazo, p.status) %}
         <tr>
           <td>
-            <div>
-              <strong>{{ p.nup }}</strong>
+            <div class="nup-wrap">
+              <span class="nup-code">{{ p.nup }}</span>
+              <button type="button" class="btn-copy-nup" data-nup="{{ p.nup }}" title="Copiar NUP">Copiar</button>
               <span class="badge badge-{{ p.prioridade|lower }}">{{ p.prioridade }}</span>
               {% if p.foi_retorno %}<span class="badge badge-retorno">Retorno</span>{% endif %}
               {% if p.nivel_acesso in ('Restrito', 'Sigiloso') %}<span class="badge badge-restrito">{{ p.nivel_acesso }}</span>{% endif %}
@@ -196,11 +200,7 @@
             <div>{{ status_labels.get(p.status, p.status) }}</div>
             <div class="text-sm">
               {% if p.prazo %}
-                {% if p.esta_atrasado %}
-                  <span class="badge badge-urgente">Vencido: {{ p.prazo|data_br }}</span>
-                {% else %}
-                  Prazo: {{ p.prazo|data_br }}
-                {% endif %}
+                <span class="badge badge-{{ ph.classe }}">{{ ph.texto }}</span>
               {% else %}
                 <span class="muted">Sem prazo</span>
               {% endif %}

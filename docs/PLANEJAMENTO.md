@@ -121,3 +121,20 @@ Foram avaliadas três abordagens:
 - [x] Camada de serviços (`usuarios.py`, `notificacoes.py`, `processos.py`)
 - [x] Interface web FastAPI/Jinja2 100% local (Painel, Triagem, Fila, Catálogo, Ficha, Admin, SSE)
 - [x] Empacotamento Docker, CLI, testes E2E completos e verificação final
+
+---
+
+## 9. Evoluções Implementadas (v2)
+
+Após o uso inicial e análise de processos reais do Suite (como intimações com assunto genérico e prazos próprios na capa), foram incorporadas as seguintes evoluções:
+
+1. **Catalogação obrigatória e etiquetas gerenciáveis:**
+   - Separação de `assunto` (original do Suite) e `resumo_gabinete` (obrigatório antes de distribuir qualquer processo, tanto na entrada unitária quanto em lote).
+   - Tabelas `etiquetas` e `processo_etiquetas` com etiquetas coloridas gerenciadas pelo `ADMIN` em `/admin/etiquetas`, mantendo a etiqueta **`Outros`** fixa com campo complementar (`etiqueta_outros_texto`).
+   - Captação automática de `Prazo` da capa/despacho do Suite (editável) e sugestão de trecho inicial (`trecho_sugerido`).
+2. **Modo Consulta (padrão) vs. Modo Edição para o `ADMIN`:**
+   - O Chefe de Gabinete acessa por padrão uma visão minimalista focada em pesquisa e acompanhamento, podendo alternar com 1 clique para o **Modo Edição** quando precisar distribuir, cadastrar ou alterar configurações.
+3. **Confirmação explícita ao subir PDF de NUP já catalogado:**
+   - Detecção prévia e fila `atualizacoes_pendentes` com opção `Sim | Cancelar`; quando confirmado em processo ainda em andamento, atualiza a versão do PDF mantendo o mesmo analista e notificando-o.
+4. **Motor de busca avançado e refinamento visual:**
+   - Ranking BM25 ponderado no FTS5 (`NUP` → `Resumo` → `Etiquetas` → `Interessado` → `Assunto` → `PDF`), snippets seguros com `<mark>`, busca parcial por dígitos do NUP, busca global `Ctrl+K` (`/api/busca-rapida`), filtros combinados por etiqueta/período/prazo/ordenação, botão Copiar NUP em HTTP LAN, prazos humanizados, barras visuais de carga e gaveta retrátil de upload na triagem.

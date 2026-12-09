@@ -38,6 +38,9 @@
     </nav>
 
     <div class="topbar-user">
+      <button type="button" id="btn-abrir-busca" class="btn-edit-mode" title="Busca global rápida (Ctrl+K ou /)">
+        Buscar <kbd class="kbd-hint">Ctrl+K</kbd>
+      </button>
       {% if usuario.papel == 'ADMIN' %}
         {% if modo_edicao %}
         <span class="badge-edit-active">Modo Edição ativo</span>
@@ -79,6 +82,23 @@
   </main>
 
   {% if usuario %}
+  <div id="quick-search-modal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="qs-title">
+    <div class="modal-card">
+      <div class="page-header" style="margin-bottom:10px;">
+        <h2 id="qs-title" style="margin:0;font-size:17px;">Busca Rápida no Gabinete</h2>
+        <button type="button" id="btn-fechar-busca" class="btn btn-secondary btn-sm">Esc</button>
+      </div>
+      <form method="get" action="/catalogo" id="qs-form" style="margin-bottom:10px;">
+        <input type="text" id="qs-input" name="q" placeholder="Digite NUP (mesmo parcial), resumo, interessado, etiqueta ou termo do PDF..." autocomplete="off">
+      </form>
+      <div id="qs-results" class="qs-results">
+        <p class="muted text-sm">Digite pelo menos 2 caracteres para pesquisar em todo o catálogo acessível.</p>
+      </div>
+      <div style="margin-top:10px;text-align:right;">
+        <a href="/catalogo" id="qs-ver-todos" class="btn btn-secondary btn-sm">Abrir Catálogo Completo</a>
+      </div>
+    </div>
+  </div>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
   <script src="/static/app.js"></script>
   {% endif %}

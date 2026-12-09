@@ -4,7 +4,7 @@
 <div class="page-header">
   <h1>Central de Entrada, Catalogação e Distribuição</h1>
   <div class="btn-row">
-    <span class="muted">Aguardando distribuição: <strong>{{ fila_triagem|length }}</strong></span>
+    <span class="badge badge-info">{{ fila_triagem|length }} na fila • {{ distribuidos_hoje }} distribuídos hoje</span>
     {% if usuario.papel == 'ADMIN' %}
     <a href="/admin/etiquetas" class="btn btn-secondary btn-sm">Gerenciar Etiquetas</a>
     {% endif %}
@@ -40,8 +40,9 @@
 </div>
 {% endif %}
 
-<div class="card">
-  <div class="tab-bar" role="tablist">
+<details class="card upload-drawer" {% if not fila_triagem %}open{% endif %}>
+  <summary>+ Novo PDF / Entrada Unitária ou em Lote</summary>
+  <div class="tab-bar" role="tablist" style="margin-top:12px;">
     <button type="button" class="tab-btn active" data-tab-target="painel-unitario">1. Entrada Unitária (1 PDF com resumo obrigatório)</button>
     <button type="button" class="tab-btn" data-tab-target="painel-lote">2. Entrada em Lote (vários PDFs para catalogar na fila)</button>
   </div>
@@ -170,7 +171,7 @@
       <button type="submit" class="btn">Subir Lote para a Fila de Triagem</button>
     </form>
   </div>
-</div>
+</details>
 
 <div class="triagem-split">
   <!-- Coluna 1: Fila de triagem -->
@@ -212,7 +213,13 @@
 
   <!-- Coluna 3: Conferência + Distribuição Manual Assistida -->
   <div class="card">
-    <h3>2. Conferir &amp; Distribuir: {{ selecionado.nup }}</h3>
+    <div class="page-header" style="margin-bottom:8px;">
+      <h3>2. Conferir &amp; Distribuir</h3>
+      <div class="nup-wrap">
+        <span class="nup-code">{{ selecionado.nup }}</span>
+        <button type="button" class="btn-copy-nup" data-nup="{{ selecionado.nup }}" title="Copiar NUP">Copiar</button>
+      </div>
+    </div>
 
     {% if selecionado.foi_retorno %}
     <div class="alert-retorno">
@@ -232,7 +239,7 @@
     </div>
     {% endif %}
 
-    <form method="post" action="/triagem/processos/{{ selecionado.id }}/distribuir">
+    <form method="post" action="/triagem/processos/{{ selecionado.id }}/distribuir" id="form-distribuir">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="form-grid">
         <div class="full">
@@ -329,7 +336,7 @@
       </div>
 
       <div class="btn-row" style="margin-top:12px;">
-        <button type="submit" class="btn btn-ok">Confirmar Distribuição e Ir para o Próximo</button>
+        <button type="submit" class="btn btn-ok" title="Atalho: Ctrl+Enter">Confirmar Distribuição e Ir para o Próximo (Ctrl+Enter)</button>
         <a href="/processos/{{ selecionado.id }}" class="btn btn-secondary">Abrir Ficha Completa</a>
       </div>
     </form>
@@ -342,13 +349,14 @@
             <tr>
               <th>Analista</th>
               <th>Disp.</th>
-              <th>Abertos</th>
+              <th>Abertos / Carga</th>
               <th>Urg.</th>
               <th>Atras.</th>
             </tr>
           </thead>
           <tbody>
             {% for a in carga %}
+            {% set cn = carga_nivel(a.total_abertos, a.total_atrasados, a.total_urgentes) %}
             <tr class="clicavel" data-analista-id="{{ a.id }}">
               <td>{{ a.nome_completo }}</td>
               <td>
@@ -358,7 +366,10 @@
                   <span class="badge badge-warn">{{ a.disponibilidade }}</span>
                 {% endif %}
               </td>
-              <td><strong>{{ a.total_abertos }}</strong></td>
+              <td>
+                <strong>{{ a.total_abertos }}</strong>
+                <div class="load-bar"><div class="load-fill {{ cn.classe }}" style="width:{{ cn.pct }}%;"></div></div>
+              </td>
               <td>{{ a.total_urgentes }}</td>
               <td>{{ a.total_atrasados }}</td>
             </tr>

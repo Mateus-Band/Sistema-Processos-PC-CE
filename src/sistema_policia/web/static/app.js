@@ -398,6 +398,214 @@
     });
   }
 
+  // 7. Botão Copiar NUP (com fallback compatível com HTTP em LAN)
+  function iniciarCopiarNup() {
+    document.addEventListener("click", function (e) {
+      var btn = e.target && e.target.closest ? e.target.closest(".btn-copy-nup") : null;
+      if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      var nup = btn.getAttribute("data-nup") || "";
+      if (!nup) return;
+
+      function marcarCopiado() {
+        var antigo = btn.textContent;
+        btn.textContent = "Copiado!";
+        setTimeout(function () {
+          btn.textContent = antigo;
+        }, 1200);
+      }
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(nup).then(marcarCopiado).catch(function () {
+          copiarFallback(nup, marcarCopiado);
+        });
+      } else {
+        copiarFallback(nup, marcarCopiado);
+      }
+    });
+  }
+
+  function copiarFallback(texto, onOk) {
+    var ta = document.createElement("textarea");
+    ta.value = texto;
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      if (document.execCommand("copy")) onOk();
+    } catch (_err) {
+      // Ignora erro de permissão
+    }
+    document.body.removeChild(ta);
+  }
+
+  // 8. Busca Global Rápida (Ctrl+K ou /)
+  function iniciarBuscaRapida() {
+    var modal = document.getElementById("quick-search-modal");
+    var btnAbrir = document.getElementById("btn-abrir-busca");
+    var btnFechar = document.getElementById("btn-fechar-busca");
+    var input = document.getElementById("qs-input");
+    var resultsEl = document.getElementById("qs-results");
+    var linkTodos = document.getElementById("qs-ver-todos");
+    if (!modal || !input || !resultsEl) return;
+
+    var timer = null;
+
+    function abrir() {
+      modal.style.display = "flex";
+      input.focus();
+      input.select();
+    }
+
+    function fechar() {
+      modal.style.display = "none";
+    }
+
+    if (btnAbrir) btnAbrir.addEventListener("click", abrir);
+    if (btnFechar) btnFechar.addEventListener("click", fechar);
+    modal.addEventListener("click", function (e) {
+      if (e.target === modal) fechar();
+    });
+
+    document.addEventListener("keydown", function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (modal.style.display === "none") abrir();
+        else fechar();
+        return;
+      }
+      if (e.key === "Escape" && modal.style.display !== "none") {
+        fechar();
+        return;
+      }
+      if (e.key === "/" && modal.style.display === "none") {
+        var tag = (document.activeElement && document.activeElement.tagName || "").toUpperCase();
+        if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+          e.preventDefault();
+          abrir();
+        }
+      }
+    });
+
+    function renderResultados(itens, q) {
+      resultsEl.innerHTML = "";
+      if (linkTodos) {
+        linkTodos.href = q ? "/catalogo?q=" + encodeURIComponent(q) : "/catalogo";
+      }
+      if (!q || q.length < 2) {
+        var p = document.createElement("p");
+        p.className = "muted text-sm";
+        p.textContent = "Digite pelo menos 2 caracteres para pesquisar em todo o catálogo acessível.";
+        resultsEl.appendChild(p);
+        return;
+      }
+      if (!itens || itens.length === 0) {
+        var vazio = document.createElement("p");
+        vazio.className = "muted text-sm";
+        vazio.textContent = "Nenhum processo encontrado para \"" + q + "\".";
+        resultsEl.appendChild(vazio);
+        return;
+      }
+      itens.forEach(function (it) {
+        var a = document.createElement("a");
+        a.className = "qs-item";
+        a.href = "/processos/" + it.id;
+
+        var top = document.createElement("div");
+        top.className = "btn-row";
+        var code = document.createElement("span");
+        code.className = "nup-code";
+        code.textContent = it.nup;
+        top.appendChild(code);
+
+        var st = document.createElement("span");
+        st.className = "badge badge-info";
+        st.textContent = it.status_label;
+        top.appendChild(st);
+
+        if (it.prioridade === "URGENTE") {
+          var urg = document.createElement("span");
+          urg.className = "badge badge-urgente";
+          urg.textContent = "URGENTE";
+          top.appendChild(urg);
+        }
+        a.appendChild(top);
+
+        var tit = document.createElement("div");
+        tit.style.marginTop = "4px";
+        var strong = document.createElement("strong");
+        strong.textContent = it.titulo;
+        tit.appendChild(strong);
+        a.appendChild(tit);
+
+        if (it.snippet_html) {
+          var snip = document.createElement("div");
+          snip.className = "search-snippet";
+          var campoBadge = document.createElement("span");
+          campoBadge.className = "badge badge-normal";
+          campoBadge.style.marginRight = "6px";
+          campoBadge.textContent = it.match_campo || "Trecho";
+          snip.appendChild(campoBadge);
+          var spanHtml = document.createElement("span");
+          spanHtml.innerHTML = it.snippet_html; // HTML já escapado no backend
+          snip.appendChild(spanHtml);
+          a.appendChild(snip);
+        }
+
+        var meta = document.createElement("div");
+        meta.className = "muted text-sm";
+        meta.textContent = "Responsável: " + it.responsavel_nome + (it.prazo_br && it.prazo_br !== "—" ? " • Prazo: " + it.prazo_br : "");
+        a.appendChild(meta);
+
+        resultsEl.appendChild(a);
+      });
+    }
+
+    input.addEventListener("input", function () {
+      var q = input.value.trim();
+      clearTimeout(timer);
+      if (q.length < 2) {
+        renderResultados([], q);
+        return;
+      }
+      timer = setTimeout(async function () {
+        try {
+          var resp = await fetch("/api/busca-rapida?q=" + encodeURIComponent(q));
+          if (!resp.ok) return;
+          var data = await resp.json();
+          renderResultados(data.resultados || [], q);
+        } catch (_err) {
+          // Ignora falha transitória
+        }
+      }, 180);
+    });
+  }
+
+  // 9. Atalhos de catálogo e Ctrl+Enter na triagem
+  function iniciarAtalhosExtras() {
+    var formCat = document.getElementById("form-catalogo");
+    if (formCat) {
+      formCat.querySelectorAll(".auto-submit-cat").forEach(function (el) {
+        el.addEventListener("change", function () {
+          formCat.submit();
+        });
+      });
+    }
+
+    var formDist = document.getElementById("form-distribuir");
+    if (formDist) {
+      formDist.addEventListener("keydown", function (e) {
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+          e.preventDefault();
+          if (formDist.requestSubmit) formDist.requestSubmit();
+          else formDist.submit();
+        }
+      });
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     iniciarSSE();
     iniciarAbas();
@@ -405,5 +613,8 @@
     iniciarDropzoneLote();
     iniciarPreviewUnitario();
     iniciarControlesTriagem();
+    iniciarCopiarNup();
+    iniciarBuscaRapida();
+    iniciarAtalhosExtras();
   });
 })();

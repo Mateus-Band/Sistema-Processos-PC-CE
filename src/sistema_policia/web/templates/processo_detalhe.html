@@ -3,8 +3,9 @@
 {% block content %}
 <div class="page-header">
   <div>
-    <h1>
-      {{ proc.nup }}
+    <h1 class="nup-wrap">
+      <span class="nup-code" style="font-size:20px;">{{ proc.nup }}</span>
+      <button type="button" class="btn-copy-nup" data-nup="{{ proc.nup }}" title="Copiar NUP">Copiar NUP</button>
       <span class="badge badge-{{ proc.prioridade|lower }}">{{ prioridade_labels.get(proc.prioridade, proc.prioridade) }}</span>
       {% if proc.foi_retorno %}<span class="badge badge-retorno">Retorno ({{ proc.qtd_entradas }}ª entrada)</span>{% endif %}
       {% if proc.nivel_acesso in ('Restrito', 'Sigiloso') %}<span class="badge badge-restrito">{{ proc.nivel_acesso }}</span>{% endif %}
@@ -72,14 +73,11 @@
       <p><strong>Órgão/Unidade de abertura:</strong> {{ proc.orgao_origem or "—" }}</p>
       <p><strong>Unidade atual (Suite):</strong> {{ proc.unidade_atual or "—" }}</p>
       <p><strong>Tag/Categoria interna:</strong> {{ proc.categoria_interna or "—" }}</p>
+      {% set ph = prazo_humano(proc.prazo, proc.status) %}
       <p>
         <strong>Prazo:</strong>
         {% if proc.prazo %}
-          {% if proc.esta_atrasado %}
-            <span class="badge badge-urgente">Vencido em {{ proc.prazo|data_br }}</span>
-          {% else %}
-            {{ proc.prazo|data_br }}
-          {% endif %}
+          <span class="badge badge-{{ ph.classe }}">{{ ph.texto }}</span>
         {% else %}
           Sem prazo definido
         {% endif %}
