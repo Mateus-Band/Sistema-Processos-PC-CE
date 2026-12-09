@@ -39,7 +39,7 @@
       var link = document.createElement("a");
       link.href = "/processos/" + payload.processo_id;
       link.textContent = "Abrir processo";
-      link.style.color = "#93c5fd";
+      link.style.color = "#f5e2b8";
       link.style.display = "inline-block";
       link.style.marginTop = "4px";
       el.appendChild(link);

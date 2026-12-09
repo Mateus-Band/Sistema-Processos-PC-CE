@@ -1,23 +1,25 @@
 :root {
-  --bg: #f3f5f8;
+  --bg: #fefefc;
   --surface: #ffffff;
-  --surface-alt: #f8fafc;
-  --border: #d9e0e8;
-  --text: #182230;
-  --muted: #5b6878;
-  --navy: #0f2942;
-  --navy-hover: #173b5e;
-  --gold: #b8860b;
-  --primary: #1d4ed8;
-  --primary-hover: #1e40af;
+  --surface-alt: #f5f9f6;
+  --border: #dce5df;
+  --text: #1c2620;
+  --muted: #56665c;
+  --navy: #258f44;
+  --navy-dark: #1b6b33;
+  --navy-hover: #1d7236;
+  --gold: #cea450;
+  --teal: #54a7aa;
+  --primary: #258f44;
+  --primary-hover: #1d7236;
   --danger: #b91c1c;
   --danger-bg: #fee2e2;
   --warn: #b45309;
   --warn-bg: #fef3c7;
   --ok: #15803d;
   --ok-bg: #dcfce7;
-  --info-bg: #dbeafe;
-  --info: #1e40af;
+  --info-bg: #e7f5f5;
+  --info: #286e71;
   --radius: 8px;
 }
 
@@ -52,7 +54,7 @@ a:hover {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  border-bottom: 3px solid var(--gold);
+  border-bottom: 4px solid var(--gold);
 }
 
 .topbar-brand {
@@ -68,7 +70,7 @@ a:hover {
   display: block;
   font-weight: 400;
   font-size: 11px;
-  color: #cbd5e1;
+  color: #e8f5ec;
 }
 
 .nav-links {
@@ -79,7 +81,7 @@ a:hover {
 }
 
 .nav-links a {
-  color: #e2e8f0;
+  color: #f2faf4;
   padding: 7px 11px;
   border-radius: 6px;
   font-weight: 500;
@@ -146,7 +148,7 @@ a:hover {
 .page-header h1 {
   margin: 0;
   font-size: 21px;
-  color: var(--navy);
+  color: var(--navy-dark);
 }
 
 .card {
@@ -160,7 +162,7 @@ a:hover {
 .card h2,
 .card h3 {
   margin-top: 0;
-  color: var(--navy);
+  color: var(--navy-dark);
 }
 
 .kpi-grid {
@@ -173,7 +175,7 @@ a:hover {
 .kpi-card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-left: 4px solid var(--navy);
+  border-left: 4px solid var(--primary);
   border-radius: var(--radius);
   padding: 12px 14px;
 }
@@ -199,7 +201,7 @@ a:hover {
 .kpi-value {
   font-size: 24px;
   font-weight: 700;
-  color: var(--navy);
+  color: var(--navy-dark);
 }
 
 .grid-2 {
@@ -256,14 +258,14 @@ a:hover {
 }
 
 .fila-item:hover {
-  border-color: var(--primary);
+  border-color: var(--teal);
   text-decoration: none;
 }
 
 .fila-item.ativo {
   border-color: var(--primary);
   border-left: 4px solid var(--primary);
-  background: #eff6ff;
+  background: #eef7f1;
 }
 
 .badge {
@@ -332,17 +334,17 @@ td {
 
 th {
   background: var(--surface-alt);
-  color: var(--navy);
+  color: var(--navy-dark);
   font-weight: 600;
 }
 
 tr.clicavel:hover {
-  background: #eff6ff;
+  background: #eef7f1;
   cursor: pointer;
 }
 
 tr.selecionado {
-  background: #dbeafe;
+  background: #dcf0e3;
 }
 
 .form-grid {
@@ -359,7 +361,7 @@ label {
   display: block;
   font-weight: 600;
   font-size: 12px;
-  color: var(--navy);
+  color: var(--navy-dark);
   margin-bottom: 4px;
 }
 
@@ -371,11 +373,21 @@ select,
 textarea {
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid #c9d8ce;
   border-radius: 6px;
   font: inherit;
   background: #fff;
   color: var(--text);
+}
+
+input[type="text"]:focus,
+input[type="password"]:focus,
+input[type="email"]:focus,
+input[type="date"]:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--teal);
+  outline: 2px solid rgba(84, 167, 170, 0.25);
 }
 
 textarea {
@@ -405,12 +417,12 @@ textarea {
 
 .btn-secondary {
   background: #fff;
-  color: var(--navy);
-  border-color: #cbd5e1;
+  color: var(--navy-dark);
+  border-color: #c9d8ce;
 }
 
 .btn-secondary:hover {
-  background: #f1f5f9;
+  background: #eef6f0;
 }
 
 .btn-danger {
@@ -471,8 +483,8 @@ textarea {
 }
 
 .dropzone.dragover {
-  border-color: var(--primary);
-  background: #eff6ff;
+  border-color: var(--teal);
+  background: #eef7f1;
 }
 
 .alert-retorno {
@@ -501,11 +513,11 @@ textarea {
 }
 
 .toast {
-  background: var(--navy);
+  background: var(--navy-dark);
   color: #fff;
   padding: 12px 14px;
   border-radius: 8px;
-  box-shadow: 0 8px 20px rgba(15, 41, 66, 0.25);
+  box-shadow: 0 8px 20px rgba(27, 107, 51, 0.28);
   border-left: 4px solid var(--gold);
   font-size: 13px;
 }
@@ -545,7 +557,7 @@ textarea {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--surface-alt);
-  color: var(--navy);
+  color: var(--navy-dark);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -631,7 +643,7 @@ textarea {
 
 .badge-edit-active {
   background: var(--gold);
-  color: #111827;
+  color: #1c2620;
   padding: 4px 10px;
   border-radius: 999px;
   font-size: 11px;
@@ -649,12 +661,12 @@ textarea {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-weight: 700;
   font-size: 13px;
-  color: var(--navy);
+  color: var(--navy-dark);
 }
 
 .btn-copy-nup {
   padding: 2px 6px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid #c9d8ce;
   border-radius: 4px;
   background: var(--surface-alt);
   color: var(--muted);
@@ -664,18 +676,18 @@ textarea {
 }
 
 .btn-copy-nup:hover {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--teal);
+  color: var(--navy-dark);
 }
 
 .search-snippet {
   margin: 5px 0;
   padding: 6px 8px;
   border-left: 3px solid var(--gold);
-  background: #fffdf5;
+  background: #fdfaf0;
   border-radius: 4px;
   font-size: 12px;
-  color: #334155;
+  color: var(--text);
 }
 
 .search-snippet mark {
@@ -703,7 +715,7 @@ textarea {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 41, 66, 0.55);
+  background: rgba(27, 107, 51, 0.45);
   z-index: 10000;
   display: flex;
   align-items: flex-start;
@@ -717,7 +729,7 @@ textarea {
   background: #fff;
   border-radius: var(--radius);
   border: 1px solid var(--border);
-  box-shadow: 0 20px 45px rgba(15, 41, 66, 0.3);
+  box-shadow: 0 20px 45px rgba(27, 107, 51, 0.25);
   padding: 16px;
   max-height: 80vh;
   display: flex;
@@ -742,8 +754,8 @@ textarea {
 }
 
 .qs-item:hover {
-  border-color: var(--primary);
-  background: #eff6ff;
+  border-color: var(--teal);
+  background: #eef7f1;
   text-decoration: none;
 }
 
@@ -776,7 +788,7 @@ textarea {
 .upload-drawer summary {
   cursor: pointer;
   font-weight: 700;
-  color: var(--navy);
+  color: var(--navy-dark);
   font-size: 15px;
   padding: 2px 0;
 }
