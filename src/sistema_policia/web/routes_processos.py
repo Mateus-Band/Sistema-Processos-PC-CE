@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from sistema_policia.services.etiquetas import listar_etiquetas
 from sistema_policia.services.processos import (
+    STATUS_LABELS,
     atualizar_andamento_analista,
     buscar_processos,
     distribuir_ou_reatribuir_processo,
@@ -14,6 +15,7 @@ from sistema_policia.services.processos import (
     usuario_pode_acessar_processo,
 )
 from sistema_policia.web.deps import (
+    _formatar_data_br,
     exigir_papeis,
     exigir_usuario,
     get_broker,
@@ -77,12 +79,19 @@ def catalogo_page(
     status: str = Query(default=""),
     prioridade: str = Query(default=""),
     responsavel_id: str = Query(default=""),
+    etiqueta_id: str = Query(default=""),
+    periodo: str = Query(default=""),
+    data_inicio: str = Query(default=""),
+    data_fim: str = Query(default=""),
+    prazo_filtro: str = Query(default=""),
+    ordem: str = Query(default=""),
     atrasados: str = Query(default=""),
     retornos: str = Query(default=""),
 ):
     usuario = exigir_usuario(request)
     conn = get_db(request)
     resp_int = int(responsavel_id) if responsavel_id.isdigit() else None
+    etiq_int = int(etiqueta_id) if etiqueta_id.isdigit() else None
 
     processos = buscar_processos(
         conn,
@@ -91,25 +100,78 @@ def catalogo_page(
         status=status,
         prioridade=prioridade,
         responsavel_id=resp_int,
+        etiqueta_id=etiq_int,
+        periodo=periodo,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
+        prazo_filtro=prazo_filtro,
+        ordem=ordem,
         apenas_atrasados=(atrasados == "1"),
         apenas_retornos=(retornos == "1"),
         limite=200,
     )
     carga = listar_carga_analistas(conn) if usuario["papel"] in ("ADMIN", "TRIADOR") else []
+    etiquetas_ativas = listar_etiquetas(conn, apenas_ativas=True)
     return render(
         request,
         "catalogo.html",
         {
             "processos": processos,
             "carga": carga,
+            "etiquetas_ativas": etiquetas_ativas,
             "q": q,
             "status_filtro": status,
             "prioridade_filtro": prioridade,
             "responsavel_filtro": resp_int,
+            "etiqueta_filtro": etiq_int,
+            "periodo_filtro": periodo,
+            "data_inicio": data_inicio,
+            "data_fim": data_fim,
+            "prazo_filtro": prazo_filtro,
+            "ordem_filtro": ordem,
             "atrasados": atrasados == "1",
             "retornos": retornos == "1",
         },
     )
+
+
+@router.get("/api/busca-rapida")
+def api_busca_rapida(
+    request: Request,
+    q: str = Query(default=""),
+    limite: int = Query(default=8, ge=1, le=20),
+):
+    usuario = exigir_usuario(request)
+    q_limpa = q.strip()
+    if len(q_limpa) < 2:
+        return JSONResponse({"resultados": []})
+
+    itens = buscar_processos(
+        get_db(request),
+        usuario,
+        q=q_limpa,
+        ordem="relevancia",
+        limite=limite,
+    )
+    resultados = [
+        {
+            "id": int(it["id"]),
+            "nup": it["nup"],
+            "titulo": it["resumo_gabinete"] or it["assunto"],
+            "assunto_suite": it["assunto"] if it["resumo_gabinete"] else "",
+            "status": it["status"],
+            "status_label": STATUS_LABELS.get(it["status"], it["status"]),
+            "prioridade": it["prioridade"],
+            "responsavel_nome": it["responsavel_nome"] or "Aguardando triagem",
+            "prazo_br": _formatar_data_br(it["prazo"]),
+            "esta_atrasado": bool(it["esta_atrasado"]),
+            "snippet_html": it.get("snippet_html", ""),
+            "match_campo": it.get("match_campo", ""),
+            "etiquetas": [{"nome": e["nome"], "cor": e["cor"]} for e in it.get("etiquetas", [])],
+        }
+        for it in itens
+    ]
+    return JSONResponse({"resultados": resultados})
 
 
 @router.get("/processos/{processo_id}")

@@ -10,6 +10,7 @@ from sistema_policia.services.processos import (
     buscar_processos,
     cancelar_atualizacao_pendente,
     confirmar_atualizacao_pendente,
+    contar_distribuidos_hoje,
     distribuir_ou_reatribuir_processo,
     listar_atualizacoes_pendentes,
     listar_carga_analistas,
@@ -43,6 +44,7 @@ def triagem_page(
     carga = listar_carga_analistas(conn)
     etiquetas = listar_etiquetas(conn, apenas_ativas=True)
     sugerido_id = sugerir_analista_menor_carga(carga)
+    distribuidos_hoje = contar_distribuidos_hoje(conn)
 
     selecionado = None
     if processo_id is not None:
@@ -65,6 +67,7 @@ def triagem_page(
             "etiquetas": etiquetas,
             "etiqueta_ids_selecionado": etiqueta_ids_selecionado,
             "sugerido_id": sugerido_id,
+            "distribuidos_hoje": distribuidos_hoje,
         },
     )
 

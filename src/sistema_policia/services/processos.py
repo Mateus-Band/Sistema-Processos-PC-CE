@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import re
 import secrets
 import sqlite3
+import unicodedata
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -928,6 +930,36 @@ def atualizar_andamento_analista(
     conn.commit()
 
 
+def _remover_acentos(texto: str) -> str:
+    return "".join(
+        ch for ch in unicodedata.normalize("NFKD", texto or "") if not unicodedata.combining(ch)
+    ).lower()
+
+
+def _formatar_snippet_seguro(raw: str) -> str:
+    escapado = html.escape(raw or "", quote=True)
+    return escapado.replace("[[H]]", "<mark>").replace("[[/H]]", "</mark>")
+
+
+def _identificar_campo_match(proc_row: dict, etiquetas_nomes: str, tokens_norm: list[str]) -> str:
+    if not tokens_norm:
+        return ""
+    campos = (
+        ("NUP", f"{proc_row.get('nup', '')} {proc_row.get('nup_digitos', '')}"),
+        ("Resumo", proc_row.get("resumo_gabinete", "")),
+        ("Etiquetas", f"{etiquetas_nomes} {proc_row.get('etiqueta_outros_texto', '')}"),
+        ("Interessado", proc_row.get("interessado", "")),
+        ("Assunto (Suite)", proc_row.get("assunto", "")),
+        ("Observações", proc_row.get("observacao_atual", "")),
+        ("Texto do PDF", proc_row.get("texto_extraido", "")),
+    )
+    for nome_campo, valor in campos:
+        val_norm = _remover_acentos(str(valor or ""))
+        if any(tok in val_norm for tok in tokens_norm):
+            return nome_campo
+    return "Auditoria / PDF"
+
+
 def buscar_processos(
     conn: sqlite3.Connection,
     usuario: dict,
@@ -936,6 +968,12 @@ def buscar_processos(
     status: str = "",
     prioridade: str = "",
     responsavel_id: int | None = None,
+    etiqueta_id: int | None = None,
+    periodo: str = "",
+    data_inicio: str = "",
+    data_fim: str = "",
+    prazo_filtro: str = "",
+    ordem: str = "",
     apenas_abertos: bool = False,
     apenas_atrasados: bool = False,
     apenas_retornos: bool = False,
@@ -944,7 +982,8 @@ def buscar_processos(
 ) -> list[dict]:
     where: list[str] = ["1=1"]
     params: list[object] = []
-    hoje = hoje_iso()
+    hoje_dt = agora_local().date()
+    hoje = hoje_dt.isoformat()
 
     if usuario["papel"] == "ANALISTA":
         uid = int(usuario["id"])
@@ -968,17 +1007,70 @@ def buscar_processos(
         params.extend([uid, uid, uid, uid, uid])
 
     q_limpa = q.strip()
+    match_info: dict[int, tuple[float, str, str]] = {}
+    tokens_norm: list[str] = []
+
     if q_limpa:
+        tokens_brutos = re.findall(r"\w+", q_limpa, flags=re.UNICODE)
+        tokens_norm = [_remover_acentos(t) for t in tokens_brutos if t]
         fts_q = sanitize_fts_query(q_limpa)
         digitos = re.sub(r"\D", "", q_limpa)
-        if fts_q and len(digitos) >= 4:
-            where.append(
-                "(p.id IN (SELECT rowid FROM processos_fts WHERE processos_fts MATCH ?) OR p.nup_digitos LIKE ?)"
-            )
-            params.extend([fts_q, f"%{digitos}%"])
-        elif fts_q:
-            where.append("p.id IN (SELECT rowid FROM processos_fts WHERE processos_fts MATCH ?)")
-            params.append(fts_q)
+
+        if fts_q:
+            fts_rows = conn.execute(
+                """
+                SELECT
+                    rowid AS id,
+                    bm25(processos_fts, 20.0, 20.0, 12.0, 8.0, 6.0, 4.0, 4.0, 3.0, 2.0, 1.0) AS score,
+                    snippet(processos_fts, -1, '[[H]]', '[[/H]]', '…', 16) AS snip
+                FROM processos_fts
+                WHERE processos_fts MATCH ?
+                ORDER BY score ASC
+                LIMIT 300
+                """,
+                (fts_q,),
+            ).fetchall()
+            for r in fts_rows:
+                match_info[int(r["id"])] = (
+                    float(r["score"]),
+                    _formatar_snippet_seguro(str(r["snip"] or "")),
+                    "",
+                )
+
+        if len(digitos) >= 3:
+            dig_rows = conn.execute(
+                "SELECT id, nup FROM processos WHERE nup_digitos LIKE ? LIMIT 100",
+                (f"%{digitos}%",),
+            ).fetchall()
+            for r in dig_rows:
+                pid = int(r["id"])
+                snip_nup = f"NUP: <mark>{html.escape(str(r['nup']))}</mark>"
+                match_info[pid] = (-999.0, snip_nup, "NUP")
+
+        if not match_info and len(q_limpa) >= 3:
+            like_arg = f"%{q_limpa}%"
+            fb_rows = conn.execute(
+                """
+                SELECT id, resumo_gabinete, interessado, assunto
+                FROM processos
+                WHERE resumo_gabinete LIKE ?
+                   OR interessado LIKE ?
+                   OR assunto LIKE ?
+                   OR etiqueta_outros_texto LIKE ?
+                LIMIT 100
+                """,
+                (like_arg, like_arg, like_arg, like_arg),
+            ).fetchall()
+            for r in fb_rows:
+                trecho = str(r["resumo_gabinete"] or r["assunto"] or r["interessado"] or "")[:160]
+                match_info[int(r["id"])] = (-1.0, html.escape(trecho), "Resumo")
+
+        if not match_info:
+            return []
+
+        placeholders = ",".join("?" for _ in match_info)
+        where.append(f"p.id IN ({placeholders})")
+        params.extend(match_info.keys())
 
     if status and status in STATUS_LISTA:
         where.append("p.status = ?")
@@ -994,9 +1086,47 @@ def buscar_processos(
         where.append("p.responsavel_id = ?")
         params.append(int(responsavel_id))
 
-    if apenas_atrasados:
+    if etiqueta_id is not None:
+        where.append(
+            "EXISTS (SELECT 1 FROM processo_etiquetas pe WHERE pe.processo_id = p.id AND pe.etiqueta_id = ?)"
+        )
+        params.append(int(etiqueta_id))
+
+    if periodo == "hoje":
+        where.append("substr(p.criado_em, 1, 10) = ?")
+        params.append(hoje)
+    elif periodo == "7d":
+        where.append("substr(p.criado_em, 1, 10) >= ?")
+        params.append((hoje_dt - timedelta(days=6)).isoformat())
+    elif periodo == "30d":
+        where.append("substr(p.criado_em, 1, 10) >= ?")
+        params.append((hoje_dt - timedelta(days=29)).isoformat())
+    elif periodo == "mes":
+        where.append("substr(p.criado_em, 1, 7) = ?")
+        params.append(hoje[:7])
+
+    dt_ini = _validar_prazo(data_inicio) if data_inicio else None
+    dt_fim = _validar_prazo(data_fim) if data_fim else None
+    if dt_ini:
+        where.append("substr(p.criado_em, 1, 10) >= ?")
+        params.append(dt_ini)
+    if dt_fim:
+        where.append("substr(p.criado_em, 1, 10) <= ?")
+        params.append(dt_fim)
+
+    if apenas_atrasados or prazo_filtro == "vencidos":
         where.append("p.status != 'CONCLUIDO' AND p.prazo IS NOT NULL AND p.prazo != '' AND p.prazo < ?")
         params.append(hoje)
+    elif prazo_filtro == "hoje":
+        where.append("p.status != 'CONCLUIDO' AND p.prazo = ?")
+        params.append(hoje)
+    elif prazo_filtro == "3d":
+        where.append(
+            "p.status != 'CONCLUIDO' AND p.prazo IS NOT NULL AND p.prazo != '' AND p.prazo >= ? AND p.prazo <= ?"
+        )
+        params.extend([hoje, (hoje_dt + timedelta(days=3)).isoformat()])
+    elif prazo_filtro == "sem_prazo":
+        where.append("(p.prazo IS NULL OR p.prazo = '')")
 
     if apenas_retornos:
         where.append("p.foi_retorno = 1")
@@ -1004,6 +1134,25 @@ def buscar_processos(
     if apenas_urgentes:
         where.append("p.prioridade = 'URGENTE'")
 
+    ordem_efetiva = (ordem or ("relevancia" if q_limpa else "prioridade")).strip().lower()
+    if ordem_efetiva == "recentes":
+        order_sql = "p.criado_em DESC, p.id DESC"
+    elif ordem_efetiva == "prazo":
+        order_sql = """
+            CASE WHEN p.prazo IS NULL OR p.prazo = '' THEN 1 ELSE 0 END ASC,
+            p.prazo ASC,
+            CASE p.prioridade WHEN 'URGENTE' THEN 0 WHEN 'ALTA' THEN 1 ELSE 2 END ASC,
+            p.atualizado_em DESC
+        """
+    else:
+        order_sql = """
+            CASE p.prioridade WHEN 'URGENTE' THEN 0 WHEN 'ALTA' THEN 1 ELSE 2 END ASC,
+            CASE WHEN p.prazo IS NULL OR p.prazo = '' THEN 1 ELSE 0 END ASC,
+            p.prazo ASC,
+            p.atualizado_em DESC
+        """
+
+    sql_limit = max(limite * 3, 250) if (q_limpa and ordem_efetiva == "relevancia") else limite
     sql = f"""
         SELECT
             p.id, p.nup, p.nup_digitos, p.assunto, p.resumo_gabinete,
@@ -1011,7 +1160,7 @@ def buscar_processos(
             p.orgao_origem, p.unidade_atual, p.nivel_acesso, p.prioridade, p.status,
             p.prazo, p.responsavel_id, p.ultimo_responsavel_id, p.qtd_entradas,
             p.foi_retorno, p.data_abertura_suite, p.usou_ocr, p.observacao_atual,
-            p.criado_em, p.atualizado_em, p.distribuido_em, p.concluido_em,
+            p.texto_extraido, p.criado_em, p.atualizado_em, p.distribuido_em, p.concluido_em,
             r.nome_completo AS responsavel_nome,
             ur.nome_completo AS ultimo_responsavel_nome,
             CASE
@@ -1022,19 +1171,51 @@ def buscar_processos(
         LEFT JOIN usuarios r ON r.id = p.responsavel_id
         LEFT JOIN usuarios ur ON ur.id = p.ultimo_responsavel_id
         WHERE {' AND '.join(where)}
-        ORDER BY
-            CASE p.prioridade WHEN 'URGENTE' THEN 0 WHEN 'ALTA' THEN 1 ELSE 2 END ASC,
-            CASE WHEN p.prazo IS NULL OR p.prazo = '' THEN 1 ELSE 0 END ASC,
-            p.prazo ASC,
-            p.atualizado_em DESC
+        ORDER BY {order_sql}
         LIMIT ?
     """
-    rows = conn.execute(sql, [hoje, *params, limite]).fetchall()
+    rows = conn.execute(sql, [hoje, *params, sql_limit]).fetchall()
     itens = [dict(r) for r in rows]
     mapa_etiq = mapa_etiquetas_por_processos(conn, [int(it["id"]) for it in itens])
+
+    prio_rank = {"URGENTE": 0, "ALTA": 1, "NORMAL": 2}
     for it in itens:
-        it["etiquetas"] = mapa_etiq.get(int(it["id"]), [])
+        pid = int(it["id"])
+        etiqs = mapa_etiq.get(pid, [])
+        it["etiquetas"] = etiqs
+        if pid in match_info:
+            score, snip_html, campo_pre = match_info[pid]
+            etiq_nomes = " ".join(e["nome"] for e in etiqs)
+            it["score_relevancia"] = score
+            it["snippet_html"] = snip_html
+            it["match_campo"] = campo_pre or _identificar_campo_match(it, etiq_nomes, tokens_norm)
+        else:
+            it["score_relevancia"] = 0.0
+            it["snippet_html"] = ""
+            it["match_campo"] = ""
+        it.pop("texto_extraido", None)
+
+    if q_limpa and ordem_efetiva == "relevancia":
+        itens.sort(
+            key=lambda it: (
+                float(it["score_relevancia"]),
+                prio_rank.get(str(it["prioridade"]), 2),
+                0 if it["prazo"] else 1,
+                str(it["prazo"] or ""),
+            )
+        )
+        itens = itens[:limite]
+
     return itens
+
+
+def contar_distribuidos_hoje(conn: sqlite3.Connection) -> int:
+    hoje = hoje_iso()
+    row = conn.execute(
+        "SELECT COUNT(*) FROM processos WHERE substr(COALESCE(distribuido_em, ''), 1, 10) = ?",
+        (hoje,),
+    ).fetchone()
+    return int(row[0]) if row else 0
 
 
 def obter_processo_detalhe(conn: sqlite3.Connection, processo_id: int) -> dict | None:

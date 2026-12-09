@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import sqlite3
+from datetime import date
 from pathlib import Path
 from typing import Iterable
 
@@ -11,7 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from sistema_policia.config import Settings
-from sistema_policia.db import hoje_iso
+from sistema_policia.db import agora_local, hoje_iso
 from sistema_policia.security import obter_sessao_usuario, verificar_csrf
 from sistema_policia.services.notificacoes import NotificationBroker, contar_nao_lidas
 from sistema_policia.services.processos import PRIORIDADE_LABELS, STATUS_LABELS
@@ -39,7 +40,43 @@ def _formatar_data_br(valor: str | None) -> str:
     return valor
 
 
+def _prazo_humano(prazo: str | None, status: str = "") -> dict:
+    if not prazo:
+        return {"texto": "Sem prazo", "classe": "normal"}
+    try:
+        dt = date.fromisoformat(prazo[:10])
+    except ValueError:
+        return {"texto": _formatar_data_br(prazo), "classe": "normal"}
+    if status == "CONCLUIDO":
+        return {"texto": _formatar_data_br(prazo), "classe": "ok"}
+    hoje = agora_local().date()
+    diff = (dt - hoje).days
+    if diff < 0:
+        return {"texto": f"Atrasado há {abs(diff)}d ({_formatar_data_br(prazo)})", "classe": "urgente"}
+    if diff == 0:
+        return {"texto": f"Vence hoje ({_formatar_data_br(prazo)})", "classe": "urgente"}
+    if diff == 1:
+        return {"texto": f"Vence amanhã ({_formatar_data_br(prazo)})", "classe": "alta"}
+    if diff <= 3:
+        return {"texto": f"Em {diff} dias ({_formatar_data_br(prazo)})", "classe": "alta"}
+    return {"texto": f"Em {diff} dias ({_formatar_data_br(prazo)})", "classe": "normal"}
+
+
+def _carga_nivel(abertos: int, atrasados: int = 0, urgentes: int = 0) -> dict:
+    total = int(abertos or 0)
+    pct = min(100, total * 8)
+    if int(atrasados or 0) > 0 or total >= 12:
+        classe = "danger"
+    elif int(urgentes or 0) >= 3 or total >= 7:
+        classe = "warn"
+    else:
+        classe = "ok"
+    return {"pct": max(pct, 6 if total > 0 else 0), "classe": classe}
+
+
 templates.env.filters["data_br"] = _formatar_data_br
+templates.env.globals["prazo_humano"] = _prazo_humano
+templates.env.globals["carga_nivel"] = _carga_nivel
 
 
 def get_db(request: Request) -> sqlite3.Connection:
