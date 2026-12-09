@@ -17,22 +17,45 @@
 
     {% if usuario %}
     <nav class="nav-links">
-      {% if usuario.papel in ('ADMIN', 'TRIADOR') %}
-      <a href="/painel" class="{% if request.url.path.startswith('/painel') %}active{% endif %}">Painel Gabinete</a>
-      <a href="/triagem" class="{% if request.url.path.startswith('/triagem') %}active{% endif %}">Triagem / Entrada</a>
-      {% endif %}
-      {% if usuario.papel in ('ADMIN', 'ANALISTA') %}
-      <a href="/minha-fila" class="{% if request.url.path.startswith('/minha-fila') %}active{% endif %}">Minha Fila</a>
-      {% endif %}
-      <a href="/catalogo" class="{% if request.url.path.startswith('/catalogo') %}active{% endif %}">Catálogo &amp; Busca</a>
       {% if usuario.papel == 'ADMIN' %}
+      <a href="/painel" class="{% if request.url.path.startswith('/painel') %}active{% endif %}">Painel Gabinete</a>
+      <a href="/catalogo" class="{% if request.url.path.startswith('/catalogo') %}active{% endif %}">Catálogo &amp; Busca</a>
+        {% if modo_edicao %}
+      <a href="/triagem" class="{% if request.url.path.startswith('/triagem') %}active{% endif %}">Triagem / Entrada</a>
+      <a href="/minha-fila" class="{% if request.url.path.startswith('/minha-fila') %}active{% endif %}">Minha Fila</a>
       <a href="/admin/etiquetas" class="{% if request.url.path.startswith('/admin/etiquetas') %}active{% endif %}">Etiquetas</a>
       <a href="/admin/usuarios" class="{% if request.url.path.startswith('/admin/usuarios') %}active{% endif %}">Equipe &amp; Backup</a>
       <a href="/admin/auditoria" class="{% if request.url.path.startswith('/admin/auditoria') %}active{% endif %}">Auditoria</a>
+        {% endif %}
+      {% elif usuario.papel == 'TRIADOR' %}
+      <a href="/painel" class="{% if request.url.path.startswith('/painel') %}active{% endif %}">Painel Gabinete</a>
+      <a href="/triagem" class="{% if request.url.path.startswith('/triagem') %}active{% endif %}">Triagem / Entrada</a>
+      <a href="/catalogo" class="{% if request.url.path.startswith('/catalogo') %}active{% endif %}">Catálogo &amp; Busca</a>
+      {% else %}
+      <a href="/minha-fila" class="{% if request.url.path.startswith('/minha-fila') %}active{% endif %}">Minha Fila</a>
+      <a href="/catalogo" class="{% if request.url.path.startswith('/catalogo') %}active{% endif %}">Catálogo &amp; Busca</a>
       {% endif %}
     </nav>
 
     <div class="topbar-user">
+      {% if usuario.papel == 'ADMIN' %}
+        {% if modo_edicao %}
+        <span class="badge-edit-active">Modo Edição ativo</span>
+        <form method="post" action="/admin/modo-edicao" class="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="ativo" value="0">
+          <input type="hidden" name="next_url" value="{{ request.url.path }}">
+          <button type="submit" class="btn btn-secondary btn-sm">Sair da Edição</button>
+        </form>
+        {% else %}
+        <form method="post" action="/admin/modo-edicao" class="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="ativo" value="1">
+          <input type="hidden" name="next_url" value="{{ request.url.path }}">
+          <button type="submit" class="btn-edit-mode">Modo Edição</button>
+        </form>
+        {% endif %}
+      {% endif %}
       <a href="/notificacoes" class="notif-bell" title="Central de Notificações">
         <span>Notificações</span>
         <span id="notif-badge" class="notif-count {% if nao_lidas == 0 %}zero{% endif %}">{{ nao_lidas }}</span>

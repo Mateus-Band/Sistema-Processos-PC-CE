@@ -20,11 +20,13 @@ from sistema_policia.services.usuarios import (
     redefinir_senha,
 )
 from sistema_policia.web.deps import (
+    COOKIE_ADMIN_EDIT,
     exigir_papeis,
     get_db,
     get_settings,
     redirect_com_flash,
     render,
+    set_flash,
     validar_csrf,
 )
 
@@ -225,6 +227,40 @@ def admin_gerar_backup(request: Request, csrf_token: str = Form(...)):
         media_type="application/gzip",
         filename=arquivo.name,
     )
+
+
+@router.post("/admin/modo-edicao")
+def admin_alternar_modo_edicao(
+    request: Request,
+    csrf_token: str = Form(...),
+    ativo: int = Form(...),
+    next_url: str = Form(default="/painel"),
+):
+    usuario = exigir_papeis(request, ("ADMIN",))
+    validar_csrf(usuario, csrf_token)
+    settings = get_settings(request)
+
+    destino = next_url.strip() if next_url else "/painel"
+    if not destino.startswith("/") or destino.startswith("//"):
+        destino = "/painel"
+
+    if ativo == 1:
+        resp = redirect_com_flash(destino, "sucesso", "Modo Edição ativado.")
+        resp.set_cookie(
+            COOKIE_ADMIN_EDIT,
+            "1",
+            max_age=settings.session_ttl_hours * 3600,
+            httponly=True,
+            samesite="lax",
+            secure=settings.cookie_secure,
+        )
+        return resp
+
+    if destino.startswith("/admin") or destino.startswith("/triagem"):
+        destino = "/painel"
+    resp = redirect_com_flash(destino, "sucesso", "Modo Consulta ativado (visão limpa).")
+    resp.delete_cookie(COOKIE_ADMIN_EDIT)
+    return resp
 
 
 @router.get("/admin/backups/{nome}")

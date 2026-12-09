@@ -11,7 +11,9 @@
         <a href="/painel" class="btn btn-secondary">Limpar</a>
       {% endif %}
     </form>
+    {% if usuario.papel == 'TRIADOR' or modo_edicao %}
     <a href="/triagem" class="btn btn-ok">+ Entrada / Triagem</a>
+    {% endif %}
   </div>
 </div>
 
@@ -50,7 +52,9 @@
 <div class="card">
   <div class="page-header" style="margin-bottom:8px;">
     <h2>Fila Aguardando Distribuição ({{ aguardando|length }})</h2>
+    {% if usuario.papel == 'TRIADOR' or modo_edicao %}
     <a href="/triagem" class="btn btn-sm">Ir para Central de Triagem</a>
+    {% endif %}
   </div>
   <table>
     <thead>
@@ -84,7 +88,13 @@
             {{ p.orgao_origem or "—" }}
           {% endif %}
         </td>
-        <td><a href="/triagem?processo_id={{ p.id }}" class="btn btn-sm">Distribuir</a></td>
+        <td>
+          {% if usuario.papel == 'TRIADOR' or modo_edicao %}
+            <a href="/triagem?processo_id={{ p.id }}" class="btn btn-sm">Distribuir</a>
+          {% else %}
+            <a href="/processos/{{ p.id }}" class="btn btn-secondary btn-sm">Visualizar</a>
+          {% endif %}
+        </td>
       </tr>
       {% endfor %}
     </tbody>
@@ -114,6 +124,7 @@
             <div class="muted text-sm">Fila: {{ a.total_na_fila }} • Análise: {{ a.total_em_analise }} • Aguard.: {{ a.total_aguardando_retorno }}</div>
           </td>
           <td>
+            {% if usuario.papel == 'TRIADOR' or modo_edicao %}
             <form method="post" action="/painel/analistas/{{ a.id }}/disponibilidade" class="inline-form">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <select name="disponibilidade" style="width:auto;padding:4px 6px;font-size:12px;">
@@ -123,6 +134,13 @@
               </select>
               <button type="submit" class="btn btn-secondary btn-sm">Salvar</button>
             </form>
+            {% else %}
+              {% if a.disponibilidade == 'ATIVO' %}
+                <span class="badge badge-ok">Ativo</span>
+              {% else %}
+                <span class="badge badge-warn">{{ a.disponibilidade }}</span>
+              {% endif %}
+            {% endif %}
           </td>
           <td><strong>{{ a.total_abertos }}</strong></td>
           <td>{% if a.total_urgentes > 0 %}<span class="badge badge-urgente">{{ a.total_urgentes }}</span>{% else %}0{% endif %}</td>

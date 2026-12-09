@@ -87,6 +87,7 @@
       <p><strong>Última observação:</strong> {{ proc.observacao_atual or "—" }}</p>
     </div>
 
+    {% if usuario.papel != 'ADMIN' or modo_edicao %}
     <div class="card">
       <h3>Registrar Andamento / Despacho Interno</h3>
       <form method="post" action="/processos/{{ proc.id }}/andamento">
@@ -108,8 +109,9 @@
         <button type="submit" class="btn">Salvar Andamento</button>
       </form>
     </div>
+    {% endif %}
 
-    {% if usuario.papel in ('ADMIN', 'TRIADOR') %}
+    {% if usuario.papel == 'TRIADOR' or modo_edicao %}
     <div class="card">
       <h3>Reatribuir / Editar Catalogação, Prazo e Prioridade</h3>
       <form method="post" action="/processos/{{ proc.id }}/atribuir">
@@ -170,6 +172,16 @@
         <div style="margin-top:10px;">
           <button type="submit" class="btn btn-secondary">Atualizar Atribuição</button>
         </div>
+      </form>
+    </div>
+    {% elif usuario.papel == 'ADMIN' %}
+    <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      <span class="muted">Visão em Modo Consulta. Ative a edição para reatribuir ou editar este processo.</span>
+      <form method="post" action="/admin/modo-edicao" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="ativo" value="1">
+        <input type="hidden" name="next_url" value="/processos/{{ proc.id }}">
+        <button type="submit" class="btn btn-secondary btn-sm">Ativar Modo Edição</button>
       </form>
     </div>
     {% endif %}

@@ -18,6 +18,7 @@ from sistema_policia.services.processos import PRIORIDADE_LABELS, STATUS_LABELS
 
 COOKIE_SESSION = "pcce_session"
 COOKIE_FLASH = "pcce_flash"
+COOKIE_ADMIN_EDIT = "pcce_admin_edit"
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -81,6 +82,14 @@ def validar_csrf(usuario: dict, csrf_token: str | None) -> None:
         raise HTTPException(status_code=403, detail="Token de segurança CSRF inválido ou expirado.")
 
 
+def modo_edicao_ativo(request: Request, usuario: dict | None) -> bool:
+    return (
+        usuario is not None
+        and usuario.get("papel") == "ADMIN"
+        and request.cookies.get(COOKIE_ADMIN_EDIT) == "1"
+    )
+
+
 def set_flash(response: Response, tipo: str, texto: str) -> None:
     payload = base64.urlsafe_b64encode(
         json.dumps([{"tipo": tipo, "texto": texto}], ensure_ascii=False).encode("utf-8")
@@ -116,6 +125,7 @@ def render(request: Request, template_name: str, context: dict | None = None, st
     ctx = {
         "request": request,
         "usuario": usuario,
+        "modo_edicao": modo_edicao_ativo(request, usuario),
         "csrf_token": usuario["csrf_token"] if usuario else "",
         "nao_lidas": nao_lidas,
         "flashes": flashes,

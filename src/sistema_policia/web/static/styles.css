@@ -612,3 +612,28 @@ textarea {
   font-size: 12px;
   font-weight: 600;
 }
+
+.btn-edit-mode {
+  background: rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  padding: 5px 11px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-edit-mode:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.badge-edit-active {
+  background: var(--gold);
+  color: #111827;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}

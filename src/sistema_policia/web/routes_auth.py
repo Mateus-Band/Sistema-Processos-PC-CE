@@ -10,6 +10,7 @@ from sistema_policia.security import (
 )
 from sistema_policia.services.usuarios import redefinir_senha
 from sistema_policia.web.deps import (
+    COOKIE_ADMIN_EDIT,
     COOKIE_SESSION,
     exigir_usuario,
     get_db,
@@ -76,6 +77,7 @@ def login_submit(
         samesite="lax",
         secure=settings.cookie_secure,
     )
+    resp.delete_cookie(COOKIE_ADMIN_EDIT)
     return resp
 
 
@@ -86,6 +88,7 @@ def logout_submit(request: Request, csrf_token: str = Form(...)):
     revogar_sessao(get_db(request), request.cookies.get(COOKIE_SESSION))
     resp = RedirectResponse(url="/login", status_code=303)
     resp.delete_cookie(COOKIE_SESSION)
+    resp.delete_cookie(COOKIE_ADMIN_EDIT)
     return resp
 
 
