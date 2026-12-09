@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Minha Conta — PCCE • GABDG{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Minha Conta</h1>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h2>Dados do Usuário</h2>
+    <p><strong>Nome:</strong> {{ usuario.nome_completo }}</p>
+    <p><strong>Login:</strong> {{ usuario.username }}</p>
+    <p><strong>Papel:</strong> {{ usuario.papel }}</p>
+    <p><strong>E-mail:</strong> {{ usuario.email or "Não informado" }}</p>
+    <p><strong>Disponibilidade:</strong> {{ usuario.disponibilidade }}</p>
+  </div>
+
+  <div class="card">
+    <h2>Alterar Senha</h2>
+    <form method="post" action="/minha-conta/senha">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div style="margin-bottom:10px;">
+        <label for="senha_atual">Senha atual</label>
+        <input type="password" id="senha_atual" name="senha_atual" required>
+      </div>
+      <div style="margin-bottom:10px;">
+        <label for="nova_senha">Nova senha (mín. 6 caracteres)</label>
+        <input type="password" id="nova_senha" name="nova_senha" required minlength="6">
+      </div>
+      <div style="margin-bottom:14px;">
+        <label for="confirmar_senha">Confirmar nova senha</label>
+        <input type="password" id="confirmar_senha" name="confirmar_senha" required minlength="6">
+      </div>
+      <button type="submit" class="btn">Atualizar Senha</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

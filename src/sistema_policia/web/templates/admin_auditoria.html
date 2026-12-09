@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Auditoria — PCCE • GABDG{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Trilha de Auditoria do Sistema</h1>
+</div>
+
+<div class="card">
+  <table>
+    <thead>
+      <tr>
+        <th>Data/Hora</th>
+        <th>Usuário</th>
+        <th>Ação</th>
+        <th>NUP</th>
+        <th>Resumo</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in registros %}
+      <tr>
+        <td class="text-sm">{{ r.criado_em|data_br }}</td>
+        <td class="text-sm">{{ r.usuario_nome or "Sistema" }}</td>
+        <td><span class="badge badge-info">{{ r.acao }}</span></td>
+        <td class="text-sm">
+          {% if r.processo_id %}
+            <a href="/processos/{{ r.processo_id }}">{{ r.processo_nup }}</a>
+          {% else %}
+            —
+          {% endif %}
+        </td>
+        <td class="text-sm">{{ r.resumo }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="muted">Nenhum evento registrado.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

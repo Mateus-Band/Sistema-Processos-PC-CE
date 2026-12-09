@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+from sistema_policia.config import Settings
+from sistema_policia.db import connect_db, init_db
+from sistema_policia.security import garantir_admin_inicial
+from sistema_policia.services.notificacoes import NotificationBroker
+from sistema_policia.web import (
+    routes_admin,
+    routes_auth,
+    routes_dashboard,
+    routes_notificacoes,
+    routes_processos,
+    routes_triagem,
+)
+from sistema_policia.web.deps import STATIC_DIR, obter_usuario_atual
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    cfg = settings or Settings.from_env()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        cfg.ensure_dirs()
+        conn = connect_db(cfg.db_path)
+        init_db(conn)
+        garantir_admin_inicial(conn, cfg)
+        app.state.settings = cfg
+        app.state.db = conn
+        app.state.broker = NotificationBroker()
+        try:
+            yield
+        finally:
+            conn.close()
+
+    app = FastAPI(
+        title="PCCE GABDG — Catalogação e Distribuição Suite",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan,
+    )
+
+    @app.middleware("http")
+    async def security_headers_middleware(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'",
+        )
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        return response
+
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    @app.get("/healthz")
+    def healthz():
+        return JSONResponse({"status": "ok"})
+
+    @app.get("/")
+    def root_redirect(request: Request):
+        usuario = obter_usuario_atual(request)
+        if usuario is None:
+            return RedirectResponse(url="/login", status_code=303)
+        return RedirectResponse(url=routes_auth.destino_inicial(usuario), status_code=303)
+
+    app.include_router(routes_auth.router)
+    app.include_router(routes_dashboard.router)
+    app.include_router(routes_triagem.router)
+    app.include_router(routes_processos.router)
+    app.include_router(routes_notificacoes.router)
+    app.include_router(routes_admin.router)
+
+    return app

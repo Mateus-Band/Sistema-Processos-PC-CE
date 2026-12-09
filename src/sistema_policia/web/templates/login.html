@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Acesso Restrito — PCCE • GABDG{% endblock %}
+{% block content %}
+<div class="login-wrapper">
+  <div class="card">
+    <h1>Acesso ao Sistema Interno</h1>
+    <p class="muted">Gabinete do Delegado-Geral — Polícia Civil do Ceará (Rede Local)</p>
+
+    {% if erro %}
+      <div class="flash flash-erro">{{ erro }}</div>
+    {% endif %}
+
+    <form method="post" action="/login">
+      <div style="margin-bottom:12px;">
+        <label for="username">Usuário</label>
+        <input type="text" id="username" name="username" required autofocus autocomplete="username">
+      </div>
+      <div style="margin-bottom:16px;">
+        <label for="password">Senha</label>
+        <input type="password" id="password" name="password" required autocomplete="current-password">
+      </div>
+      <button type="submit" class="btn" style="width:100%;">Entrar no Sistema</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

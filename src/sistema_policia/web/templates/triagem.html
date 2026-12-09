@@ -1,0 +1,242 @@
+{% extends "base.html" %}
+{% block title %}Triagem e Distribuição — PCCE • GABDG{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Central de Entrada, Catalogação e Distribuição</h1>
+  <span class="muted">Aguardando distribuição: <strong>{{ fila_triagem|length }}</strong></span>
+</div>
+
+<div class="card">
+  <h2>1. Subir PDF(s) vindos do Suite (individual ou em lote)</h2>
+  <form method="post" action="/triagem/upload" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div id="pdf-dropzone" class="dropzone">
+      <p style="margin:0 0 8px;">Arraste aqui um ou vários arquivos PDF do Suite ou selecione abaixo:</p>
+      <input type="file" id="arquivos-input" name="arquivos" accept=".pdf,application/pdf" multiple required>
+      <div id="arquivos-lista" class="muted text-sm" style="margin-top:8px;"></div>
+    </div>
+
+    <details style="margin-top:10px;">
+      <summary style="cursor:pointer;font-weight:600;color:var(--navy);">Preencher dados iniciais opcionais na entrada (ou deixe vazio para editar na fila)</summary>
+      <div class="form-grid" style="margin-top:10px;">
+        <div>
+          <label for="nup_manual">NUP manual (apenas se upload unitário sem capa)</label>
+          <input type="text" id="nup_manual" name="nup_manual" placeholder="Ex: 10051.012345/2026-01">
+        </div>
+        <div>
+          <label for="categoria_interna">Tag / Categoria interna</label>
+          <input type="text" id="categoria_interna" name="categoria_interna" placeholder="Ex: Readaptação, Remoção, Contrato">
+        </div>
+        <div>
+          <label for="prioridade_manual">Prioridade inicial</label>
+          <select id="prioridade_manual" name="prioridade_manual">
+            <option value="">Usar prioridade lida do PDF</option>
+            <option value="NORMAL">Normal</option>
+            <option value="ALTA">Alta</option>
+            <option value="URGENTE">Urgente (Fura-fila)</option>
+          </select>
+        </div>
+        <div>
+          <label for="prazo_manual">Prazo padrão</label>
+          <input type="date" id="prazo_manual" name="prazo_manual">
+        </div>
+        <div>
+          <label for="responsavel_id_upload">Já distribuir imediatamente para</label>
+          <select id="responsavel_id_upload" name="responsavel_id">
+            <option value="">Enviar para fila de triagem (revisar antes)</option>
+            {% for a in carga %}
+            <option value="{{ a.id }}">{{ a.nome_completo }} ({{ a.total_abertos }} abertos{% if a.disponibilidade != 'ATIVO' %} - {{ a.disponibilidade }}{% endif %})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="observacao_manual">Observação inicial</label>
+          <input type="text" id="observacao_manual" name="observacao_manual" placeholder="Instruções iniciais...">
+        </div>
+      </div>
+    </details>
+
+    <div style="margin-top:12px;">
+      <button type="submit" class="btn">Processar e Catalogar PDF(s)</button>
+    </div>
+  </form>
+</div>
+
+<div class="triagem-split">
+  <!-- Coluna 1: Fila de triagem -->
+  <div class="card">
+    <h3>Fila de Triagem ({{ fila_triagem|length }})</h3>
+    <div class="fila-lista">
+      {% for item in fila_triagem %}
+      <a href="/triagem?processo_id={{ item.id }}" class="fila-item {% if selecionado and selecionado.id == item.id %}ativo{% endif %}">
+        <div>
+          <strong>{{ item.nup }}</strong>
+          {% if item.prioridade == 'URGENTE' %}<span class="badge badge-urgente">URGENTE</span>{% endif %}
+          {% if item.foi_retorno %}<span class="badge badge-retorno">Retorno {{ item.qtd_entradas }}ª</span>{% endif %}
+        </div>
+        <div class="text-sm" style="margin-top:4px;">{{ item.assunto }}</div>
+        <div class="muted text-sm">{{ item.interessado or "Interessado não identificado" }}</div>
+      </a>
+      {% else %}
+      <p class="muted">Nenhum processo aguardando distribuição no momento.</p>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% if selecionado %}
+  <!-- Coluna 2: Prévia do PDF -->
+  <div class="card">
+    <div class="page-header" style="margin-bottom:8px;">
+      <h3>Prévia do Documento</h3>
+      {% if selecionado.arquivos %}
+      <a href="/processos/{{ selecionado.id }}/pdf?arquivo_id={{ selecionado.arquivos[0].id }}&download=1" class="btn btn-secondary btn-sm">Baixar PDF</a>
+      {% endif %}
+    </div>
+    {% if selecionado.arquivos %}
+    <iframe class="pdf-frame" src="/processos/{{ selecionado.id }}/pdf?arquivo_id={{ selecionado.arquivos[0].id }}" title="Prévia PDF do Processo"></iframe>
+    {% else %}
+    <p class="muted">Nenhum PDF anexado.</p>
+    {% endif %}
+  </div>
+
+  <!-- Coluna 3: Conferência + Distribuição Manual Assistida -->
+  <div class="card">
+    <h3>2. Conferir &amp; Distribuir: {{ selecionado.nup }}</h3>
+
+    {% if selecionado.foi_retorno %}
+    <div class="alert-retorno">
+      <div>
+        <strong>Retorno de NUP ({{ selecionado.qtd_entradas }}ª entrada no gabinete)</strong><br>
+        {% if selecionado.ultimo_responsavel_nome %}
+          Último responsável: <strong>{{ selecionado.ultimo_responsavel_nome }}</strong>
+        {% else %}
+          Processo já passou anteriormente pelo gabinete.
+        {% endif %}
+      </div>
+      {% if selecionado.ultimo_responsavel_id %}
+      <button type="button" id="btn-devolver-retorno" class="btn btn-sm" data-ultimo-id="{{ selecionado.ultimo_responsavel_id }}">
+        Selecionar {{ selecionado.ultimo_responsavel_nome }}
+      </button>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <form method="post" action="/triagem/processos/{{ selecionado.id }}/distribuir">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="form-grid">
+        <div class="full">
+          <label for="assunto_dist">Assunto</label>
+          <input type="text" id="assunto_dist" name="assunto" value="{{ selecionado.assunto }}">
+        </div>
+        <div>
+          <label for="categoria_dist">Categoria / Tag Interna</label>
+          <input type="text" id="categoria_dist" name="categoria_interna" value="{{ selecionado.categoria_interna }}" placeholder="Ex: Readaptação, Remoção, Ofício MP">
+        </div>
+        <div>
+          <label for="nivel_dist">Nível de Acesso</label>
+          <select id="nivel_dist" name="nivel_acesso">
+            {% for nv in ['Normal', 'Público', 'Restrito', 'Sigiloso'] %}
+            <option value="{{ nv }}" {% if selecionado.nivel_acesso == nv %}selected{% endif %}>{{ nv }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="full">
+          <label for="interessado_dist">Interessado</label>
+          <input type="text" id="interessado_dist" name="interessado" value="{{ selecionado.interessado }}">
+        </div>
+        <div class="full">
+          <label for="orgao_dist">Órgão / Unidade de Origem</label>
+          <input type="text" id="orgao_dist" name="orgao_origem" value="{{ selecionado.orgao_origem }}">
+        </div>
+        <div>
+          <label for="prioridade_dist">Prioridade</label>
+          <select id="prioridade_dist" name="prioridade">
+            <option value="NORMAL" {% if selecionado.prioridade == 'NORMAL' %}selected{% endif %}>Normal</option>
+            <option value="ALTA" {% if selecionado.prioridade == 'ALTA' %}selected{% endif %}>Alta</option>
+            <option value="URGENTE" {% if selecionado.prioridade == 'URGENTE' %}selected{% endif %}>Urgente (Fura-fila)</option>
+          </select>
+        </div>
+        <div>
+          <label for="prazo_dist">Prazo</label>
+          <input type="date" id="prazo_dist" name="prazo" value="{{ selecionado.prazo or '' }}">
+          <div class="btn-row" style="margin-top:4px;">
+            <button type="button" class="btn btn-secondary btn-sm" data-prazo-dias="2">+2d</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-prazo-dias="5">+5d</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-prazo-dias="10">+10d</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-prazo-dias="15">+15d</button>
+          </div>
+        </div>
+
+        <div class="full">
+          <label for="responsavel_id_dist">Analista Responsável (escolha manual)</label>
+          <div class="btn-row">
+            <select id="responsavel_id_dist" name="responsavel_id" required style="flex:1;">
+              <option value="">-- Selecione o analista --</option>
+              {% for a in carga %}
+              <option value="{{ a.id }}" {% if selecionado.responsavel_id == a.id %}selected{% endif %}>
+                {{ a.nome_completo }} — {{ a.total_abertos }} abertos{% if a.total_urgentes %} ({{ a.total_urgentes }} urg.){% endif %}{% if a.disponibilidade != 'ATIVO' %} [{{ a.disponibilidade }}]{% endif %}
+              </option>
+              {% endfor %}
+            </select>
+            {% if sugerido_id %}
+            <button type="button" id="btn-sugerir-carga" class="btn btn-secondary btn-sm" data-sugerido-id="{{ sugerido_id }}">
+              Sugerir menor carga
+            </button>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="full">
+          <label for="obs_dist">Observação para o analista</label>
+          <textarea id="obs_dist" name="observacao" placeholder="Orientações específicas do despacho ou providência esperada...">{{ selecionado.observacao_atual }}</textarea>
+        </div>
+      </div>
+
+      <div class="btn-row" style="margin-top:12px;">
+        <button type="submit" class="btn btn-ok">Confirmar Distribuição e Ir para o Próximo</button>
+        <a href="/processos/{{ selecionado.id }}" class="btn btn-secondary">Abrir Ficha Completa</a>
+      </div>
+    </form>
+
+    <div style="margin-top:16px;">
+      <h4 style="margin:0 0 6px;color:var(--navy);">Quadro ao Vivo dos Analistas (clique para selecionar)</h4>
+      <div style="max-height:240px;overflow-y:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Analista</th>
+              <th>Disp.</th>
+              <th>Abertos</th>
+              <th>Urg.</th>
+              <th>Atras.</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for a in carga %}
+            <tr class="clicavel" data-analista-id="{{ a.id }}">
+              <td>{{ a.nome_completo }}</td>
+              <td>
+                {% if a.disponibilidade == 'ATIVO' %}
+                  <span class="badge badge-ok">Ativo</span>
+                {% else %}
+                  <span class="badge badge-warn">{{ a.disponibilidade }}</span>
+                {% endif %}
+              </td>
+              <td><strong>{{ a.total_abertos }}</strong></td>
+              <td>{{ a.total_urgentes }}</td>
+              <td>{{ a.total_atrasados }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {% else %}
+  <div class="card" style="grid-column: span 2;">
+    <h3>Nenhum processo selecionado</h3>
+    <p class="muted">Suba novos PDFs acima ou aguarde novas entradas para distribuir.</p>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

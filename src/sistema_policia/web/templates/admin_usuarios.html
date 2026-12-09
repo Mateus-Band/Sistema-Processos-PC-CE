@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block title %}Equipe & Backup — PCCE • GABDG{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Gestão da Equipe e Backup Local</h1>
+  <form method="post" action="/admin/backup">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="btn btn-ok">Gerar e Baixar Backup Completo (.tar.gz)</button>
+  </form>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h2>Cadastrar Novo Usuário</h2>
+    <form method="post" action="/admin/usuarios">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="form-grid">
+        <div>
+          <label for="u_username">Login (sem espaços)</label>
+          <input type="text" id="u_username" name="username" required placeholder="ex: joao.silva">
+        </div>
+        <div>
+          <label for="u_nome">Nome completo</label>
+          <input type="text" id="u_nome" name="nome_completo" required placeholder="Nome do servidor">
+        </div>
+        <div>
+          <label for="u_papel">Papel no sistema</label>
+          <select id="u_papel" name="papel" required>
+            <option value="ANALISTA">Analista (Recebe processos)</option>
+            <option value="TRIADOR">Triador(a) (Entrada e distribuição)</option>
+            <option value="ADMIN">Admin / Chefe de Gabinete</option>
+          </select>
+        </div>
+        <div>
+          <label for="u_disp">Disponibilidade</label>
+          <select id="u_disp" name="disponibilidade">
+            <option value="ATIVO">Ativo</option>
+            <option value="FERIAS">Férias</option>
+            <option value="AFASTADO">Afastado</option>
+          </select>
+        </div>
+        <div>
+          <label for="u_email">E-mail institucional (opcional)</label>
+          <input type="email" id="u_email" name="email" placeholder="servidor@pc.ce.gov.br">
+        </div>
+        <div>
+          <label for="u_senha">Senha inicial (mín. 6 caracteres)</label>
+          <input type="password" id="u_senha" name="senha" required minlength="6">
+        </div>
+      </div>
+      <div style="margin-top:12px;">
+        <button type="submit" class="btn">Cadastrar Usuário</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Backups Salvos no Container</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Arquivo</th>
+          <th>Tamanho</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for b in backups %}
+        <tr>
+          <td>{{ b.nome }}</td>
+          <td>{{ b.tamanho_kb }} KB</td>
+          <td><a href="/admin/backups/{{ b.nome }}" class="btn btn-secondary btn-sm">Baixar</a></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="3" class="muted">Nenhum backup salvo em disco ainda. Clique no botão acima para gerar o primeiro.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Usuários Cadastrados ({{ usuarios|length }})</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Nome / Login</th>
+        <th>Papel</th>
+        <th>Disponibilidade</th>
+        <th>Conta</th>
+        <th>Redefinir Senha</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for u in usuarios %}
+      <tr>
+        <td>
+          <strong>{{ u.nome_completo }}</strong>
+          <div class="muted text-sm">{{ u.username }}{% if u.email %} • {{ u.email }}{% endif %}</div>
+        </td>
+        <td><span class="badge badge-info">{{ u.papel }}</span></td>
+        <td>
+          <form method="post" action="/admin/usuarios/{{ u.id }}/disponibilidade" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <select name="disponibilidade" style="width:auto;padding:4px 6px;font-size:12px;">
+              <option value="ATIVO" {% if u.disponibilidade == 'ATIVO' %}selected{% endif %}>Ativo</option>
+              <option value="FERIAS" {% if u.disponibilidade == 'FERIAS' %}selected{% endif %}>Férias</option>
+              <option value="AFASTADO" {% if u.disponibilidade == 'AFASTADO' %}selected{% endif %}>Afastado</option>
+            </select>
+            <button type="submit" class="btn btn-secondary btn-sm">Aplicar</button>
+          </form>
+        </td>
+        <td>
+          <form method="post" action="/admin/usuarios/{{ u.id }}/ativo" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="ativo" value="{{ 0 if u.ativo else 1 }}">
+            {% if u.ativo %}
+              <span class="badge badge-ok">Ativa</span>
+              {% if u.id != usuario.id %}
+              <button type="submit" class="btn btn-danger btn-sm">Desativar</button>
+              {% endif %}
+            {% else %}
+              <span class="badge badge-normal">Inativa</span>
+              <button type="submit" class="btn btn-ok btn-sm">Reativar</button>
+            {% endif %}
+          </form>
+        </td>
+        <td>
+          <form method="post" action="/admin/usuarios/{{ u.id }}/senha" class="btn-row">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="password" name="nova_senha" placeholder="Nova senha" minlength="6" required style="width:140px;padding:4px 6px;">
+            <button type="submit" class="btn btn-secondary btn-sm">Trocar</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

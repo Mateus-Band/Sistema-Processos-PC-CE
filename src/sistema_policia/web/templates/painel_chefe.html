@@ -1,0 +1,189 @@
+{% extends "base.html" %}
+{% block title %}Painel do Gabinete — PCCE • GABDG{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Painel do Chefe de Gabinete</h1>
+  <div class="btn-row">
+    <form method="get" action="/painel" class="btn-row">
+      <input type="text" name="q" value="{{ q }}" placeholder="Buscar NUP, interessado ou termo dentro do PDF..." style="width:320px;">
+      <button type="submit" class="btn">Buscar</button>
+      {% if q or responsavel_id_filtro %}
+        <a href="/painel" class="btn btn-secondary">Limpar</a>
+      {% endif %}
+    </form>
+    <a href="/triagem" class="btn btn-ok">+ Entrada / Triagem</a>
+  </div>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi-card aviso">
+    <div class="kpi-label">Aguardando Distribuição</div>
+    <div class="kpi-value">{{ resumo.aguardando_distribuicao }}</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Em Andamento na Equipe</div>
+    <div class="kpi-value">{{ resumo.em_andamento }}</div>
+  </div>
+  <div class="kpi-card urgente">
+    <div class="kpi-label">Urgentes Abertos (Fura-fila)</div>
+    <div class="kpi-value">{{ resumo.urgentes_abertos }}</div>
+  </div>
+  <div class="kpi-card urgente">
+    <div class="kpi-label">Prazos Vencidos</div>
+    <div class="kpi-value">{{ resumo.atrasados }}</div>
+  </div>
+  <div class="kpi-card aviso">
+    <div class="kpi-label">Vencendo em 48h</div>
+    <div class="kpi-value">{{ resumo.vencendo_48h }}</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Entradas Hoje</div>
+    <div class="kpi-value">{{ resumo.entradas_hoje }}</div>
+  </div>
+  <div class="kpi-card ok">
+    <div class="kpi-label">Concluídos Hoje</div>
+    <div class="kpi-value">{{ resumo.concluidos_hoje }}</div>
+  </div>
+</div>
+
+{% if aguardando %}
+<div class="card">
+  <div class="page-header" style="margin-bottom:8px;">
+    <h2>Fila Aguardando Distribuição ({{ aguardando|length }})</h2>
+    <a href="/triagem" class="btn btn-sm">Ir para Central de Triagem</a>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>NUP</th>
+        <th>Assunto / Interessado</th>
+        <th>Prioridade</th>
+        <th>Observação</th>
+        <th>Ação</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in aguardando %}
+      <tr>
+        <td>
+          <strong>{{ p.nup }}</strong>
+          {% if p.foi_retorno %}<span class="badge badge-retorno">Retorno {{ p.qtd_entradas }}ª</span>{% endif %}
+        </td>
+        <td>
+          <div>{{ p.assunto }}</div>
+          <div class="muted text-sm">{{ p.interessado or "—" }}</div>
+        </td>
+        <td>
+          <span class="badge badge-{{ p.prioridade|lower }}">{{ prioridade_labels.get(p.prioridade, p.prioridade) }}</span>
+        </td>
+        <td class="text-sm">
+          {% if p.ultimo_responsavel_nome %}
+            Último resp.: <strong>{{ p.ultimo_responsavel_nome }}</strong>
+          {% else %}
+            {{ p.orgao_origem or "—" }}
+          {% endif %}
+        </td>
+        <td><a href="/triagem?processo_id={{ p.id }}" class="btn btn-sm">Distribuir</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<div class="grid-2">
+  <div class="card">
+    <h2>Carga da Equipe de Analistas ({{ carga|length }})</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Analista</th>
+          <th>Status</th>
+          <th>Abertos</th>
+          <th>Urg.</th>
+          <th>Atras.</th>
+          <th>Concl. hoje</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in carga %}
+        <tr>
+          <td>
+            <a href="/painel?responsavel_id={{ a.id }}"><strong>{{ a.nome_completo }}</strong></a>
+            <div class="muted text-sm">Fila: {{ a.total_na_fila }} • Análise: {{ a.total_em_analise }} • Aguard.: {{ a.total_aguardando_retorno }}</div>
+          </td>
+          <td>
+            <form method="post" action="/painel/analistas/{{ a.id }}/disponibilidade" class="inline-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <select name="disponibilidade" style="width:auto;padding:4px 6px;font-size:12px;">
+                <option value="ATIVO" {% if a.disponibilidade == 'ATIVO' %}selected{% endif %}>Ativo</option>
+                <option value="FERIAS" {% if a.disponibilidade == 'FERIAS' %}selected{% endif %}>Férias</option>
+                <option value="AFASTADO" {% if a.disponibilidade == 'AFASTADO' %}selected{% endif %}>Afastado</option>
+              </select>
+              <button type="submit" class="btn btn-secondary btn-sm">Salvar</button>
+            </form>
+          </td>
+          <td><strong>{{ a.total_abertos }}</strong></td>
+          <td>{% if a.total_urgentes > 0 %}<span class="badge badge-urgente">{{ a.total_urgentes }}</span>{% else %}0{% endif %}</td>
+          <td>{% if a.total_atrasados > 0 %}<span class="badge badge-urgente">{{ a.total_atrasados }}</span>{% else %}0{% endif %}</td>
+          <td>{{ a.concluidos_hoje }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="muted">Nenhum analista cadastrado. Cadastre a equipe em Equipe &amp; Backup.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>
+      {% if q %}Resultados para "{{ q }}"{% elif responsavel_id_filtro %}Carteira do Analista{% else %}Prioridades e Processos em Andamento{% endif %}
+      ({{ processos_destaque|length }})
+    </h2>
+    <table>
+      <thead>
+        <tr>
+          <th>NUP / Assunto</th>
+          <th>Responsável</th>
+          <th>Prazo / Status</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in processos_destaque %}
+        <tr>
+          <td>
+            <div>
+              <strong>{{ p.nup }}</strong>
+              <span class="badge badge-{{ p.prioridade|lower }}">{{ p.prioridade }}</span>
+              {% if p.foi_retorno %}<span class="badge badge-retorno">Retorno</span>{% endif %}
+              {% if p.nivel_acesso in ('Restrito', 'Sigiloso') %}<span class="badge badge-restrito">{{ p.nivel_acesso }}</span>{% endif %}
+            </div>
+            <div>{{ p.assunto }}</div>
+            <div class="muted text-sm">{{ p.interessado or "—" }}</div>
+          </td>
+          <td>{{ p.responsavel_nome or "Não distribuído" }}</td>
+          <td>
+            <div>{{ status_labels.get(p.status, p.status) }}</div>
+            <div class="text-sm">
+              {% if p.prazo %}
+                {% if p.esta_atrasado %}
+                  <span class="badge badge-urgente">Vencido: {{ p.prazo|data_br }}</span>
+                {% else %}
+                  Prazo: {{ p.prazo|data_br }}
+                {% endif %}
+              {% else %}
+                <span class="muted">Sem prazo</span>
+              {% endif %}
+            </div>
+          </td>
+          <td><a href="/processos/{{ p.id }}" class="btn btn-secondary btn-sm">Abrir</a></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" class="muted">Nenhum processo encontrado para os critérios selecionados.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Minha Fila — PCCE • GABDG{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Minha Fila de Processos</h1>
+  <form method="get" action="/minha-fila" class="btn-row">
+    <input type="hidden" name="filtro" value="{{ filtro }}">
+    <input type="text" name="q" value="{{ q }}" placeholder="Buscar por NUP ou palavra-chave..." style="width:280px;">
+    <button type="submit" class="btn">Filtrar</button>
+    {% if q %}
+      <a href="/minha-fila?filtro={{ filtro }}" class="btn btn-secondary">Limpar</a>
+    {% endif %}
+  </form>
+</div>
+
+<div class="btn-row" style="margin-bottom:14px;">
+  <a href="/minha-fila?filtro=abertos" class="btn {% if filtro == 'abertos' %}{% else %}btn-secondary{% endif %} btn-sm">Em Aberto</a>
+  <a href="/minha-fila?filtro=urgentes" class="btn {% if filtro == 'urgentes' %}{% else %}btn-secondary{% endif %} btn-sm">Urgentes (Fura-fila)</a>
+  <a href="/minha-fila?filtro=aguardando_retorno" class="btn {% if filtro == 'aguardando_retorno' %}{% else %}btn-secondary{% endif %} btn-sm">Aguardando Retorno</a>
+  <a href="/minha-fila?filtro=concluidos" class="btn {% if filtro == 'concluidos' %}{% else %}btn-secondary{% endif %} btn-sm">Concluídos</a>
+  <a href="/minha-fila?filtro=todos" class="btn {% if filtro == 'todos' %}{% else %}btn-secondary{% endif %} btn-sm">Todos</a>
+</div>
+
+<div class="card">
+  <table>
+    <thead>
+      <tr>
+        <th>NUP</th>
+        <th>Assunto / Interessado</th>
+        <th>Prioridade</th>
+        <th>Prazo</th>
+        <th>Status</th>
+        <th>Observação atual</th>
+        <th>Ação</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in processos %}
+      <tr>
+        <td>
+          <strong>{{ p.nup }}</strong>
+          {% if p.foi_retorno %}<span class="badge badge-retorno">Retorno {{ p.qtd_entradas }}ª</span>{% endif %}
+          {% if p.nivel_acesso in ('Restrito', 'Sigiloso') %}<span class="badge badge-restrito">{{ p.nivel_acesso }}</span>{% endif %}
+        </td>
+        <td>
+          <div>{{ p.assunto }}</div>
+          {% if p.categoria_interna %}<span class="badge badge-info">{{ p.categoria_interna }}</span>{% endif %}
+          <div class="muted text-sm">{{ p.interessado or "—" }} • {{ p.orgao_origem or "—" }}</div>
+        </td>
+        <td><span class="badge badge-{{ p.prioridade|lower }}">{{ prioridade_labels.get(p.prioridade, p.prioridade) }}</span></td>
+        <td>
+          {% if p.prazo %}
+            {% if p.esta_atrasado %}
+              <span class="badge badge-urgente">Vencido: {{ p.prazo|data_br }}</span>
+            {% else %}
+              {{ p.prazo|data_br }}
+            {% endif %}
+          {% else %}
+            <span class="muted">Sem prazo</span>
+          {% endif %}
+        </td>
+        <td><span class="badge badge-info">{{ status_labels.get(p.status, p.status) }}</span></td>
+        <td class="text-sm">{{ p.observacao_atual or "—" }}</td>
+        <td><a href="/processos/{{ p.id }}" class="btn btn-sm">Analisar</a></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="muted">Nenhum processo nesta fila.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

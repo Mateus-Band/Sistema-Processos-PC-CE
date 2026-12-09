@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block title %}{{ proc.nup }} — PCCE • GABDG{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>
+      {{ proc.nup }}
+      <span class="badge badge-{{ proc.prioridade|lower }}">{{ prioridade_labels.get(proc.prioridade, proc.prioridade) }}</span>
+      {% if proc.foi_retorno %}<span class="badge badge-retorno">Retorno ({{ proc.qtd_entradas }}ª entrada)</span>{% endif %}
+      {% if proc.nivel_acesso in ('Restrito', 'Sigiloso') %}<span class="badge badge-restrito">{{ proc.nivel_acesso }}</span>{% endif %}
+    </h1>
+    <div class="muted">{{ proc.assunto }}</div>
+  </div>
+  <div class="btn-row">
+    {% if arquivo_ativo_id %}
+    <a href="/processos/{{ proc.id }}/pdf?arquivo_id={{ arquivo_ativo_id }}&download=1" class="btn btn-secondary">Baixar PDF Atual</a>
+    {% endif %}
+    {% if usuario.papel in ('ADMIN', 'TRIADOR') %}
+    <a href="/painel" class="btn btn-secondary">Voltar ao Painel</a>
+    {% else %}
+    <a href="/minha-fila" class="btn btn-secondary">Voltar à Minha Fila</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="detalhe-split">
+  <!-- Esquerda: Visualizador PDF + Versões -->
+  <div class="card">
+    <div class="page-header" style="margin-bottom:8px;">
+      <h3>Documento do Suite</h3>
+      <div class="btn-row">
+        {% for arq in proc.arquivos %}
+        <a href="/processos/{{ proc.id }}?arquivo_id={{ arq.id }}" class="btn btn-sm {% if arquivo_ativo_id == arq.id %}{% else %}btn-secondary{% endif %}">
+          v{{ arq.versao }} ({{ arq.num_paginas }} pág.)
+        </a>
+        {% endfor %}
+      </div>
+    </div>
+    {% if arquivo_ativo_id %}
+    <iframe class="pdf-frame" src="/processos/{{ proc.id }}/pdf?arquivo_id={{ arquivo_ativo_id }}" title="PDF do Processo {{ proc.nup }}"></iframe>
+    {% else %}
+    <p class="muted">Nenhum PDF anexado.</p>
+    {% endif %}
+  </div>
+
+  <!-- Direita: Ficha, Andamento, Reatribuição e Auditoria -->
+  <div>
+    <div class="card">
+      <h3>Dados Catalogados</h3>
+      <p><strong>Status atual:</strong> <span class="badge badge-info">{{ status_labels.get(proc.status, proc.status) }}</span></p>
+      <p><strong>Responsável atual:</strong> {{ proc.responsavel_nome or "Aguardando distribuição" }}</p>
+      {% if proc.ultimo_responsavel_nome and proc.ultimo_responsavel_id != proc.responsavel_id %}
+      <p><strong>Último responsável anterior:</strong> {{ proc.ultimo_responsavel_nome }}</p>
+      {% endif %}
+      <p><strong>Interessado:</strong> {{ proc.interessado or "—" }}</p>
+      <p><strong>Órgão/Unidade de abertura:</strong> {{ proc.orgao_origem or "—" }}</p>
+      <p><strong>Unidade atual (Suite):</strong> {{ proc.unidade_atual or "—" }}</p>
+      <p><strong>Tag/Categoria interna:</strong> {{ proc.categoria_interna or "—" }}</p>
+      <p>
+        <strong>Prazo:</strong>
+        {% if proc.prazo %}
+          {% if proc.esta_atrasado %}
+            <span class="badge badge-urgente">Vencido em {{ proc.prazo|data_br }}</span>
+          {% else %}
+            {{ proc.prazo|data_br }}
+          {% endif %}
+        {% else %}
+          Sem prazo definido
+        {% endif %}
+      </p>
+      <p><strong>Última observação:</strong> {{ proc.observacao_atual or "—" }}</p>
+    </div>
+
+    <div class="card">
+      <h3>Registrar Andamento / Despacho Interno</h3>
+      <form method="post" action="/processos/{{ proc.id }}/andamento">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div style="margin-bottom:10px;">
+          <label for="novo_status">Novo status</label>
+          <select id="novo_status" name="novo_status">
+            <option value="">Manter status atual ({{ status_labels.get(proc.status, proc.status) }})</option>
+            <option value="NA_FILA" {% if proc.status == 'NA_FILA' %}selected{% endif %}>Na Fila</option>
+            <option value="EM_ANALISE" {% if proc.status == 'EM_ANALISE' %}selected{% endif %}>Em Análise</option>
+            <option value="AGUARDANDO_RETORNO" {% if proc.status == 'AGUARDANDO_RETORNO' %}selected{% endif %}>Aguardando Retorno (de outro setor no Suite)</option>
+            <option value="CONCLUIDO" {% if proc.status == 'CONCLUIDO' %}selected{% endif %}>Concluído no Suite</option>
+          </select>
+        </div>
+        <div style="margin-bottom:10px;">
+          <label for="obs_andamento">Anotação / Despacho interno</label>
+          <textarea id="obs_andamento" name="observacao" placeholder="Ex: Minuta elaborada e encaminhada para assinatura no Suite..."></textarea>
+        </div>
+        <button type="submit" class="btn">Salvar Andamento</button>
+      </form>
+    </div>
+
+    {% if usuario.papel in ('ADMIN', 'TRIADOR') %}
+    <div class="card">
+      <h3>Reatribuir / Ajustar Prazo e Prioridade</h3>
+      <form method="post" action="/processos/{{ proc.id }}/atribuir">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="form-grid">
+          <div class="full">
+            <label for="resp_reatrib">Novo analista responsável</label>
+            <select id="resp_reatrib" name="responsavel_id" required>
+              <option value="">-- Selecione --</option>
+              {% for a in carga %}
+              <option value="{{ a.id }}" {% if proc.responsavel_id == a.id %}selected{% endif %}>
+                {{ a.nome_completo }} ({{ a.total_abertos }} abertos{% if a.disponibilidade != 'ATIVO' %} - {{ a.disponibilidade }}{% endif %})
+              </option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label for="prio_reatrib">Prioridade</label>
+            <select id="prio_reatrib" name="prioridade">
+              <option value="NORMAL" {% if proc.prioridade == 'NORMAL' %}selected{% endif %}>Normal</option>
+              <option value="ALTA" {% if proc.prioridade == 'ALTA' %}selected{% endif %}>Alta</option>
+              <option value="URGENTE" {% if proc.prioridade == 'URGENTE' %}selected{% endif %}>Urgente (Fura-fila)</option>
+            </select>
+          </div>
+          <div>
+            <label for="prazo_reatrib">Prazo</label>
+            <input type="date" id="prazo_reatrib" name="prazo" value="{{ proc.prazo or '' }}">
+          </div>
+          <div class="full">
+            <label for="cat_reatrib">Tag / Categoria interna</label>
+            <input type="text" id="cat_reatrib" name="categoria_interna" value="{{ proc.categoria_interna }}">
+          </div>
+          <div class="full">
+            <label for="obs_reatrib">Motivo / Observação da reatribuição</label>
+            <input type="text" id="obs_reatrib" name="observacao" placeholder="Opcional...">
+          </div>
+        </div>
+        <div style="margin-top:10px;">
+          <button type="submit" class="btn btn-secondary">Atualizar Atribuição</button>
+        </div>
+      </form>
+    </div>
+    {% endif %}
+
+    <div class="card">
+      <h3>Histórico e Auditoria</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Data/Hora</th>
+            <th>Usuário</th>
+            <th>Evento</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for h in proc.historico %}
+          <tr>
+            <td class="text-sm">{{ h.criado_em|data_br }}</td>
+            <td class="text-sm">{{ h.usuario_nome or "Sistema" }}</td>
+            <td class="text-sm"><strong>{{ h.acao }}</strong>: {{ h.resumo }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

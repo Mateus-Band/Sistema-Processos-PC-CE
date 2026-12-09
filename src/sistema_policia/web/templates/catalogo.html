@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}Catálogo e Busca — PCCE • GABDG{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Catálogo e Busca nos Processos</h1>
+</div>
+
+<div class="card">
+  <form method="get" action="/catalogo" class="form-grid">
+    <div class="full">
+      <label for="q_cat">Busca por NUP, interessado, assunto ou texto completo dentro do PDF (aceita busca sem acentos)</label>
+      <input type="text" id="q_cat" name="q" value="{{ q }}" placeholder="Ex: 10051.012345/2026-01, readaptacao, matricula, COGEP...">
+    </div>
+    <div>
+      <label for="st_cat">Status</label>
+      <select id="st_cat" name="status">
+        <option value="">Todos</option>
+        {% for cod, lbl in status_labels.items() %}
+        <option value="{{ cod }}" {% if status_filtro == cod %}selected{% endif %}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="pr_cat">Prioridade</label>
+      <select id="pr_cat" name="prioridade">
+        <option value="">Todas</option>
+        {% for cod, lbl in prioridade_labels.items() %}
+        <option value="{{ cod }}" {% if prioridade_filtro == cod %}selected{% endif %}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% if carga %}
+    <div>
+      <label for="resp_cat">Responsável</label>
+      <select id="resp_cat" name="responsavel_id">
+        <option value="">Todos</option>
+        {% for a in carga %}
+        <option value="{{ a.id }}" {% if responsavel_filtro == a.id %}selected{% endif %}>{{ a.nome_completo }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    <div class="btn-row" style="align-items:flex-end;">
+      <label style="display:inline-flex;align-items:center;gap:6px;margin:0;">
+        <input type="checkbox" name="atrasados" value="1" {% if atrasados %}checked{% endif %}> Apenas atrasados
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:6px;margin:0;">
+        <input type="checkbox" name="retornos" value="1" {% if retornos %}checked{% endif %}> Apenas retornos de NUP
+      </label>
+    </div>
+    <div class="full btn-row">
+      <button type="submit" class="btn">Pesquisar</button>
+      <a href="/catalogo" class="btn btn-secondary">Limpar Filtros</a>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h3>Resultados ({{ processos|length }})</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>NUP</th>
+        <th>Assunto / Interessado</th>
+        <th>Responsável</th>
+        <th>Prioridade</th>
+        <th>Prazo</th>
+        <th>Status</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in processos %}
+      <tr>
+        <td>
+          <strong>{{ p.nup }}</strong>
+          {% if p.foi_retorno %}<span class="badge badge-retorno">Retorno {{ p.qtd_entradas }}ª</span>{% endif %}
+          {% if p.nivel_acesso in ('Restrito', 'Sigiloso') %}<span class="badge badge-restrito">{{ p.nivel_acesso }}</span>{% endif %}
+          {% if p.usou_ocr %}<span class="badge badge-info">OCR</span>{% endif %}
+        </td>
+        <td>
+          <div>{{ p.assunto }}</div>
+          {% if p.categoria_interna %}<span class="badge badge-info">{{ p.categoria_interna }}</span>{% endif %}
+          <div class="muted text-sm">{{ p.interessado or "—" }} • {{ p.orgao_origem or "—" }}</div>
+        </td>
+        <td>{{ p.responsavel_nome or "Aguardando triagem" }}</td>
+        <td><span class="badge badge-{{ p.prioridade|lower }}">{{ prioridade_labels.get(p.prioridade, p.prioridade) }}</span></td>
+        <td>
+          {% if p.prazo %}
+            {% if p.esta_atrasado %}
+              <span class="badge badge-urgente">{{ p.prazo|data_br }}</span>
+            {% else %}
+              {{ p.prazo|data_br }}
+            {% endif %}
+          {% else %}
+            —
+          {% endif %}
+        </td>
+        <td>{{ status_labels.get(p.status, p.status) }}</td>
+        <td><a href="/processos/{{ p.id }}" class="btn btn-secondary btn-sm">Abrir</a></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="muted">Nenhum processo encontrado.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

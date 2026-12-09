@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Form, HTTPException, Query, Request
+from fastapi.responses import FileResponse
+
+from sistema_policia.services.processos import (
+    atualizar_andamento_analista,
+    buscar_processos,
+    distribuir_ou_reatribuir_processo,
+    listar_carga_analistas,
+    obter_arquivo_processo,
+    obter_processo_detalhe,
+    usuario_pode_acessar_processo,
+)
+from sistema_policia.web.deps import (
+    exigir_papeis,
+    exigir_usuario,
+    get_broker,
+    get_db,
+    get_settings,
+    redirect_com_flash,
+    render,
+    validar_csrf,
+)
+
+router = APIRouter()
+
+
+@router.get("/minha-fila")
+def minha_fila_page(
+    request: Request,
+    filtro: str = Query(default="abertos"),
+    q: str = Query(default=""),
+):
+    usuario = exigir_usuario(request)
+    conn = get_db(request)
+
+    kwargs: dict = {
+        "q": q,
+        "responsavel_id": int(usuario["id"]) if usuario["papel"] == "ANALISTA" else None,
+        "limite": 150,
+    }
+    if usuario["papel"] != "ANALISTA":
+        # Admin/Triador também podem usar se acessarem diretamente
+        kwargs["responsavel_id"] = None
+
+    if filtro == "urgentes":
+        kwargs["apenas_abertos"] = True
+        kwargs["apenas_urgentes"] = True
+    elif filtro == "aguardando_retorno":
+        kwargs["status"] = "AGUARDANDO_RETORNO"
+    elif filtro == "concluidos":
+        kwargs["status"] = "CONCLUIDO"
+    elif filtro == "todos":
+        pass
+    else:
+        filtro = "abertos"
+        kwargs["apenas_abertos"] = True
+
+    processos = buscar_processos(conn, usuario, **kwargs)
+    return render(
+        request,
+        "minha_fila.html",
+        {
+            "processos": processos,
+            "filtro": filtro,
+            "q": q,
+        },
+    )
+
+
+@router.get("/catalogo")
+def catalogo_page(
+    request: Request,
+    q: str = Query(default=""),
+    status: str = Query(default=""),
+    prioridade: str = Query(default=""),
+    responsavel_id: str = Query(default=""),
+    atrasados: str = Query(default=""),
+    retornos: str = Query(default=""),
+):
+    usuario = exigir_usuario(request)
+    conn = get_db(request)
+    resp_int = int(responsavel_id) if responsavel_id.isdigit() else None
+
+    processos = buscar_processos(
+        conn,
+        usuario,
+        q=q,
+        status=status,
+        prioridade=prioridade,
+        responsavel_id=resp_int,
+        apenas_atrasados=(atrasados == "1"),
+        apenas_retornos=(retornos == "1"),
+        limite=200,
+    )
+    carga = listar_carga_analistas(conn) if usuario["papel"] in ("ADMIN", "TRIADOR") else []
+    return render(
+        request,
+        "catalogo.html",
+        {
+            "processos": processos,
+            "carga": carga,
+            "q": q,
+            "status_filtro": status,
+            "prioridade_filtro": prioridade,
+            "responsavel_filtro": resp_int,
+            "atrasados": atrasados == "1",
+            "retornos": retornos == "1",
+        },
+    )
+
+
+@router.get("/processos/{processo_id}")
+def processo_detalhe_page(
+    request: Request,
+    processo_id: int,
+    arquivo_id: int | None = Query(default=None),
+):
+    usuario = exigir_usuario(request)
+    conn = get_db(request)
+    if not usuario_pode_acessar_processo(conn, usuario, processo_id):
+        raise HTTPException(status_code=403, detail="Você não tem permissão para acessar este processo.")
+
+    proc = obter_processo_detalhe(conn, processo_id)
+    if proc is None:
+        raise HTTPException(status_code=404, detail="Processo não encontrado.")
+
+    arquivo_ativo_id = arquivo_id
+    if arquivo_ativo_id is None and proc["arquivos"]:
+        arquivo_ativo_id = int(proc["arquivos"][0]["id"])
+
+    carga = listar_carga_analistas(conn) if usuario["papel"] in ("ADMIN", "TRIADOR") else []
+    return render(
+        request,
+        "processo_detalhe.html",
+        {
+            "proc": proc,
+            "arquivo_ativo_id": arquivo_ativo_id,
+            "carga": carga,
+        },
+    )
+
+
+@router.post("/processos/{processo_id}/andamento")
+def processo_atualizar_andamento(
+    request: Request,
+    processo_id: int,
+    csrf_token: str = Form(...),
+    novo_status: str = Form(default=""),
+    observacao: str = Form(default=""),
+):
+    usuario = exigir_usuario(request)
+    validar_csrf(usuario, csrf_token)
+    try:
+        atualizar_andamento_analista(
+            get_db(request),
+            processo_id=processo_id,
+            ator=usuario,
+            novo_status=novo_status or None,
+            observacao=observacao,
+        )
+        return redirect_com_flash(f"/processos/{processo_id}", "sucesso", "Andamento registrado.")
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        return redirect_com_flash(f"/processos/{processo_id}", "erro", str(exc))
+
+
+@router.post("/processos/{processo_id}/atribuir")
+def processo_reatribuir(
+    request: Request,
+    processo_id: int,
+    csrf_token: str = Form(...),
+    responsavel_id: int = Form(...),
+    prioridade: str = Form(default="NORMAL"),
+    prazo: str = Form(default=""),
+    categoria_interna: str = Form(default=""),
+    observacao: str = Form(default=""),
+):
+    usuario = exigir_papeis(request, ("ADMIN", "TRIADOR"))
+    validar_csrf(usuario, csrf_token)
+    try:
+        proc = distribuir_ou_reatribuir_processo(
+            get_db(request),
+            get_settings(request),
+            processo_id=processo_id,
+            responsavel_id=responsavel_id,
+            ator_id=int(usuario["id"]),
+            prioridade=prioridade,
+            prazo=prazo,
+            categoria_interna=categoria_interna,
+            observacao=observacao,
+            broker=get_broker(request),
+        )
+        return redirect_com_flash(
+            f"/processos/{processo_id}",
+            "sucesso",
+            f"Processo atribuído para {proc.get('responsavel_nome', '')}.",
+        )
+    except ValueError as exc:
+        return redirect_com_flash(f"/processos/{processo_id}", "erro", str(exc))
+
+
+@router.get("/processos/{processo_id}/pdf")
+def processo_pdf_stream(
+    request: Request,
+    processo_id: int,
+    arquivo_id: int | None = Query(default=None),
+    download: int = Query(default=0),
+):
+    usuario = exigir_usuario(request)
+    conn = get_db(request)
+    if not usuario_pode_acessar_processo(conn, usuario, processo_id):
+        raise HTTPException(status_code=403, detail="Você não tem permissão para acessar este documento.")
+
+    encontrado = obter_arquivo_processo(conn, get_settings(request), processo_id, arquivo_id=arquivo_id)
+    if encontrado is None:
+        raise HTTPException(status_code=404, detail="Arquivo PDF não encontrado.")
+
+    meta, caminho = encontrado
+    disposition = "attachment" if download == 1 else "inline"
+    return FileResponse(
+        path=str(caminho),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'{disposition}; filename="{meta["nome_original"]}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

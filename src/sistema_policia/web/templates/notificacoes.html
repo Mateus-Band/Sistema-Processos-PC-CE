@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Notificações — PCCE • GABDG{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Central de Notificações</h1>
+  <form method="post" action="/notificacoes/ler-todas">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="btn btn-secondary">Marcar todas como lidas</button>
+  </form>
+</div>
+
+<div class="card">
+  <table>
+    <thead>
+      <tr>
+        <th>Status</th>
+        <th>Data/Hora</th>
+        <th>Título</th>
+        <th>Mensagem</th>
+        <th>Ações</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for n in notifs %}
+      <tr>
+        <td>
+          {% if n.lida %}
+            <span class="badge badge-normal">Lida</span>
+          {% else %}
+            <span class="badge badge-urgente">Nova</span>
+          {% endif %}
+        </td>
+        <td class="text-sm">{{ n.criado_em|data_br }}</td>
+        <td>
+          <strong>{{ n.titulo }}</strong>
+          {% if n.processo_prioridade == 'URGENTE' %}<span class="badge badge-urgente">URGENTE</span>{% endif %}
+        </td>
+        <td>{{ n.mensagem }}</td>
+        <td class="btn-row">
+          {% if n.processo_id %}
+          <a href="/processos/{{ n.processo_id }}" class="btn btn-sm">Abrir Processo</a>
+          {% endif %}
+          {% if not n.lida %}
+          <form method="post" action="/notificacoes/{{ n.id }}/lida" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="btn btn-secondary btn-sm">Marcar lida</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="muted">Nenhuma notificação registrada.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

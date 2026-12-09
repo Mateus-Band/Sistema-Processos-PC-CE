@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi.responses import FileResponse
+
+from sistema_policia.db import criar_backup_seguro
+from sistema_policia.services.processos import listar_auditoria_recente
+from sistema_policia.services.usuarios import (
+    alternar_ativo_usuario,
+    atualizar_disponibilidade,
+    criar_usuario,
+    listar_usuarios,
+    redefinir_senha,
+)
+from sistema_policia.web.deps import (
+    exigir_papeis,
+    get_db,
+    get_settings,
+    redirect_com_flash,
+    render,
+    validar_csrf,
+)
+
+router = APIRouter()
+
+
+@router.get("/admin/usuarios")
+def admin_usuarios_page(request: Request):
+    exigir_papeis(request, ("ADMIN",))
+    usuarios = listar_usuarios(get_db(request))
+    settings = get_settings(request)
+    backups = sorted(settings.backups_dir.glob("backup_*.tar.gz"), reverse=True)[:10] if settings.backups_dir.exists() else []
+    return render(
+        request,
+        "admin_usuarios.html",
+        {
+            "usuarios": usuarios,
+            "backups": [{"nome": b.name, "tamanho_kb": round(b.stat().st_size / 1024, 1)} for b in backups],
+        },
+    )
+
+
+@router.post("/admin/usuarios")
+def admin_criar_usuario(
+    request: Request,
+    csrf_token: str = Form(...),
+    username: str = Form(...),
+    nome_completo: str = Form(...),
+    email: str = Form(default=""),
+    papel: str = Form(...),
+    disponibilidade: str = Form(default="ATIVO"),
+    senha: str = Form(...),
+):
+    usuario = exigir_papeis(request, ("ADMIN",))
+    validar_csrf(usuario, csrf_token)
+    try:
+        criar_usuario(
+            get_db(request),
+            username=username,
+            nome_completo=nome_completo,
+            email=email,
+            senha=senha,
+            papel=papel,
+            disponibilidade=disponibilidade,
+            ator_id=int(usuario["id"]),
+        )
+        return redirect_com_flash("/admin/usuarios", "sucesso", f"Usuário '{username}' criado.")
+    except ValueError as exc:
+        return redirect_com_flash("/admin/usuarios", "erro", str(exc))
+
+
+@router.post("/admin/usuarios/{usuario_id}/disponibilidade")
+def admin_usuario_disponibilidade(
+    request: Request,
+    usuario_id: int,
+    csrf_token: str = Form(...),
+    disponibilidade: str = Form(...),
+):
+    usuario = exigir_papeis(request, ("ADMIN",))
+    validar_csrf(usuario, csrf_token)
+    try:
+        atualizar_disponibilidade(
+            get_db(request), usuario_id, disponibilidade, ator_id=int(usuario["id"])
+        )
+        return redirect_com_flash("/admin/usuarios", "sucesso", "Disponibilidade atualizada.")
+    except ValueError as exc:
+        return redirect_com_flash("/admin/usuarios", "erro", str(exc))
+
+
+@router.post("/admin/usuarios/{usuario_id}/ativo")
+def admin_usuario_ativo(
+    request: Request,
+    usuario_id: int,
+    csrf_token: str = Form(...),
+    ativo: int = Form(...),
+):
+    usuario = exigir_papeis(request, ("ADMIN",))
+    validar_csrf(usuario, csrf_token)
+    try:
+        alternar_ativo_usuario(
+            get_db(request), usuario_id, ativo == 1, ator_id=int(usuario["id"])
+        )
+        return redirect_com_flash("/admin/usuarios", "sucesso", "Status da conta atualizado.")
+    except ValueError as exc:
+        return redirect_com_flash("/admin/usuarios", "erro", str(exc))
+
+
+@router.post("/admin/usuarios/{usuario_id}/senha")
+def admin_usuario_senha(
+    request: Request,
+    usuario_id: int,
+    csrf_token: str = Form(...),
+    nova_senha: str = Form(...),
+):
+    usuario = exigir_papeis(request, ("ADMIN",))
+    validar_csrf(usuario, csrf_token)
+    try:
+        redefinir_senha(get_db(request), usuario_id, nova_senha, ator_id=int(usuario["id"]))
+        return redirect_com_flash("/admin/usuarios", "sucesso", "Senha redefinida com sucesso.")
+    except ValueError as exc:
+        return redirect_com_flash("/admin/usuarios", "erro", str(exc))
+
+
+@router.get("/admin/auditoria")
+def admin_auditoria_page(request: Request):
+    exigir_papeis(request, ("ADMIN",))
+    registros = listar_auditoria_recente(get_db(request), limite=150)
+    return render(request, "admin_auditoria.html", {"registros": registros})
+
+
+@router.post("/admin/backup")
+def admin_gerar_backup(request: Request, csrf_token: str = Form(...)):
+    usuario = exigir_papeis(request, ("ADMIN",))
+    validar_csrf(usuario, csrf_token)
+    arquivo = criar_backup_seguro(get_settings(request))
+    return FileResponse(
+        path=str(arquivo),
+        media_type="application/gzip",
+        filename=arquivo.name,
+    )
+
+
+@router.get("/admin/backups/{nome}")
+def admin_baixar_backup(request: Request, nome: str):
+    exigir_papeis(request, ("ADMIN",))
+    settings = get_settings(request)
+    base = settings.backups_dir.resolve()
+    alvo = (base / nome).resolve()
+    if not str(alvo).startswith(str(base)) or not alvo.is_file():
+        raise HTTPException(status_code=404, detail="Backup não encontrado.")
+    return FileResponse(path=str(alvo), media_type="application/gzip", filename=alvo.name)
