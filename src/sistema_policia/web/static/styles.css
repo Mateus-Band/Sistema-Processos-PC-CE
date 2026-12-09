@@ -5,13 +5,13 @@
   --border: #dce5df;
   --text: #1c2620;
   --muted: #56665c;
-  --navy: #258f44;
-  --navy-dark: #1b6b33;
-  --navy-hover: #1d7236;
+  --navy: #1d6f35;
+  --navy-dark: #145026;
+  --navy-hover: #175b2b;
   --gold: #cea450;
   --teal: #54a7aa;
-  --primary: #258f44;
-  --primary-hover: #1d7236;
+  --primary: #1d6f35;
+  --primary-hover: #16592a;
   --danger: #b91c1c;
   --danger-bg: #fee2e2;
   --warn: #b45309;
@@ -60,10 +60,19 @@ a:hover {
 .topbar-brand {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   font-weight: 700;
+  font-size: 16px;
   letter-spacing: 0.2px;
   white-space: nowrap;
+}
+
+.topbar-crest {
+  height: 36px;
+  width: auto;
+  display: block;
+  object-fit: contain;
+  flex-shrink: 0;
 }
 
 .topbar-brand small {

@@ -3,16 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}PCCE • GABDG — Catalogação Suite{% endblock %}</title>
+  <title>{% block title %}Catalogação Gabinete PC-CE{% endblock %}</title>
+  <link rel="icon" type="image/png" href="/static/brasao-ceara.png">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-brand">
-      <div>
-        PCCE • GABDG
-        <small>Catalogação e Distribuição de Processos (Suite)</small>
-      </div>
+      <img src="/static/brasao-ceara.png" alt="Brasão do Estado do Ceará" class="topbar-crest">
+      <span>Catalogação Gabinete PC-CE</span>
     </div>
 
     {% if usuario %}
