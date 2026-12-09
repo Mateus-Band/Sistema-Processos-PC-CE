@@ -2,7 +2,7 @@
 
 Aplicação web local (100% na rede interna da PCCE, compatível com **Windows Nativo** e **Linux** via Docker ou execução direta) para catalogar PDFs de processos administrativos vindos do **Suite**, detectar atualizações de NUP, apoiar a distribuição manual entre os analistas do gabinete e dar visibilidade total de prazos e urgências ao Chefe de Gabinete.
 
-Consulte o planejamento completo em [docs/PLANEJAMENTO.md](docs/PLANEJAMENTO.md) e o tutorial ilustrado para Windows e Linux em [GUIA_INSTALACAO_MANUTENCAO.pdf](GUIA_INSTALACAO_MANUTENCAO.pdf).
+Consulte o planejamento completo em [docs/PLANEJAMENTO.md](docs/PLANEJAMENTO.md), o guia técnico de instalação e manutenção (Windows e Linux) em [GUIA_INSTALACAO_MANUTENCAO.pdf](GUIA_INSTALACAO_MANUTENCAO.pdf) e o tutorial prático para Triagem e Analistas em [TUTORIAL.pdf](TUTORIAL.pdf).
 
 ## Principais Funcionalidades
 
