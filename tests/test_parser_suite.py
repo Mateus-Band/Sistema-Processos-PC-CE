@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import shutil
-from pathlib import Path
 
 import pymupdf as fitz
 import pytest
@@ -145,19 +144,3 @@ def test_fallback_ocr_quando_pdf_escaneado():
 def test_pdf_invalido_rejeitado():
     with pytest.raises(ValueError, match="PDF"):
         extrair_dados_pdf_suite(b"nao sou um pdf", filename="falso.pdf")
-
-
-@pytest.mark.skipif(
-    not Path("/home/mateus-band/Downloads/10051039933202692.pdf").exists(),
-    reason="PDF local de amostra não disponível",
-)
-def test_smoke_pdf_amostra_estrutura():
-    raw = Path("/home/mateus-band/Downloads/10051039933202692.pdf").read_bytes()
-    dados = extrair_dados_pdf_suite(raw, filename="10051039933202692.pdf")
-    assert dados.origem_layout == "CAPA_SUITE"
-    assert dados.nup == "10051.039933/2026-92"
-    assert dados.num_paginas == 13
-    assert dados.nivel_acesso == "Restrito"
-    assert dados.prioridade_sugerida == "NORMAL"
-    assert "ORGANIZAÇÃO ADMINISTRATIVA" in dados.assunto
-    assert "GABINETE DO DELEGADO GERAL" in dados.unidade_atual
