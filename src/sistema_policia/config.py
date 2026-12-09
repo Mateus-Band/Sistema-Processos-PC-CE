@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "sim", "yes", "on"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Configurações da aplicação carregadas via variáveis de ambiente."""
+
+    data_dir: Path
+    host: str = "0.0.0.0"
+    port: int = 8000
+    admin_username: str = "chefe"
+    admin_initial_password: str = "trocar123"
+    admin_nome_completo: str = "Chefe de Gabinete"
+    session_ttl_hours: int = 12
+    max_upload_mb: int = 50
+    cookie_secure: bool = False
+    smtp_enabled: bool = False
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_tls: bool = True
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "sistema.db"
+
+    @property
+    def pdfs_dir(self) -> Path:
+        return self.data_dir / "pdfs"
+
+    @property
+    def backups_dir(self) -> Path:
+        return self.data_dir / "backups"
+
+    @property
+    def max_upload_bytes(self) -> int:
+        return self.max_upload_mb * 1024 * 1024
+
+    def ensure_dirs(self) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.pdfs_dir.mkdir(parents=True, exist_ok=True)
+        self.backups_dir.mkdir(parents=True, exist_ok=True)
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        data_dir = Path(os.getenv("SISTEMA_DATA_DIR", "./data")).resolve()
+        return cls(
+            data_dir=data_dir,
+            host=os.getenv("SISTEMA_HOST", "0.0.0.0"),
+            port=int(os.getenv("SISTEMA_PORT", "8000")),
+            admin_username=os.getenv("ADMIN_USERNAME", "chefe"),
+            admin_initial_password=os.getenv("ADMIN_INITIAL_PASSWORD", "trocar123"),
+            admin_nome_completo=os.getenv("ADMIN_NOME_COMPLETO", "Chefe de Gabinete"),
+            session_ttl_hours=int(os.getenv("SESSION_TTL_HOURS", "12")),
+            max_upload_mb=int(os.getenv("MAX_UPLOAD_MB", "50")),
+            cookie_secure=_env_bool("SESSION_COOKIE_SECURE", False),
+            smtp_enabled=_env_bool("SMTP_ENABLED", False),
+            smtp_host=os.getenv("SMTP_HOST", ""),
+            smtp_port=int(os.getenv("SMTP_PORT", "587")),
+            smtp_user=os.getenv("SMTP_USER", ""),
+            smtp_password=os.getenv("SMTP_PASSWORD", ""),
+            smtp_from=os.getenv("SMTP_FROM", ""),
+            smtp_tls=_env_bool("SMTP_TLS", True),
+        )
