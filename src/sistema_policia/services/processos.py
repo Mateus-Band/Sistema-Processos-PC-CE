@@ -1607,7 +1607,7 @@ def obter_arquivo_processo(
 
     base = settings.pdfs_dir.resolve()
     alvo = (base / row["caminho_relativo"]).resolve()
-    if not str(alvo).startswith(str(base)) or not alvo.exists():
+    if not alvo.is_relative_to(base) or not alvo.exists():
         return None
     return dict(row), alvo
 
@@ -1689,7 +1689,7 @@ def listar_atualizacoes_pendentes(conn: sqlite3.Connection) -> list[dict]:
 def _resolver_caminho_pendente(settings: Settings, caminho_temp: str) -> Path:
     base = settings.pendentes_dir.resolve()
     alvo = (base / caminho_temp).resolve()
-    if not str(alvo).startswith(str(base)):
+    if not alvo.is_relative_to(base):
         raise ValueError("Caminho de arquivo temporário inválido.")
     return alvo
 

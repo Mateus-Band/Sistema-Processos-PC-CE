@@ -17,6 +17,11 @@
 
   <div class="card">
     <h2>Alterar Senha</h2>
+    {% if usuario.precisa_trocar_senha %}
+    <div class="flash flash-erro" style="margin-bottom:12px;">
+      <strong>Troca de senha obrigatória:</strong> defina uma nova senha pessoal (mínimo de 8 caracteres) antes de acessar as demais telas do sistema.
+    </div>
+    {% endif %}
     <form method="post" action="/minha-conta/senha">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div style="margin-bottom:10px;">
@@ -24,12 +29,12 @@
         <input type="password" id="senha_atual" name="senha_atual" required>
       </div>
       <div style="margin-bottom:10px;">
-        <label for="nova_senha">Nova senha (mín. 6 caracteres)</label>
-        <input type="password" id="nova_senha" name="nova_senha" required minlength="6">
+        <label for="nova_senha">Nova senha (mín. 8 caracteres)</label>
+        <input type="password" id="nova_senha" name="nova_senha" required minlength="8">
       </div>
       <div style="margin-bottom:14px;">
         <label for="confirmar_senha">Confirmar nova senha</label>
-        <input type="password" id="confirmar_senha" name="confirmar_senha" required minlength="6">
+        <input type="password" id="confirmar_senha" name="confirmar_senha" required minlength="8">
       </div>
       <button type="submit" class="btn">Atualizar Senha</button>
     </form>

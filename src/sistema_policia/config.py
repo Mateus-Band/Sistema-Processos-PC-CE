@@ -34,7 +34,16 @@ class Settings:
     admin_nome_completo: str = "Chefe de Gabinete"
     session_ttl_hours: int = 12
     max_upload_mb: int = 50
+    max_batch_upload_mb: int = 200
+    max_batch_files: int = 50
     cookie_secure: bool = False
+    login_max_attempts: int = 5
+    login_window_seconds: int = 900
+    login_lockout_seconds: int = 300
+    force_password_change_first_login: bool = True
+    ssl_certfile: str = ""
+    ssl_keyfile: str = ""
+    hsts_max_age: int = 31536000
     smtp_enabled: bool = False
     smtp_host: str = ""
     smtp_port: int = 587
@@ -64,6 +73,10 @@ class Settings:
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024
 
+    @property
+    def max_batch_upload_bytes(self) -> int:
+        return self.max_batch_upload_mb * 1024 * 1024
+
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.pdfs_dir.mkdir(parents=True, exist_ok=True)
@@ -82,7 +95,16 @@ class Settings:
             admin_nome_completo=os.getenv("ADMIN_NOME_COMPLETO", "Chefe de Gabinete"),
             session_ttl_hours=int(os.getenv("SESSION_TTL_HOURS", "12")),
             max_upload_mb=int(os.getenv("MAX_UPLOAD_MB", "50")),
+            max_batch_upload_mb=int(os.getenv("MAX_BATCH_UPLOAD_MB", "200")),
+            max_batch_files=int(os.getenv("MAX_BATCH_FILES", "50")),
             cookie_secure=_env_bool("SESSION_COOKIE_SECURE", False),
+            login_max_attempts=int(os.getenv("LOGIN_MAX_ATTEMPTS", "5")),
+            login_window_seconds=int(os.getenv("LOGIN_WINDOW_SECONDS", "900")),
+            login_lockout_seconds=int(os.getenv("LOGIN_LOCKOUT_SECONDS", "300")),
+            force_password_change_first_login=_env_bool("FORCE_PASSWORD_CHANGE_FIRST_LOGIN", True),
+            ssl_certfile=os.getenv("SSL_CERTFILE", "").strip(),
+            ssl_keyfile=os.getenv("SSL_KEYFILE", "").strip(),
+            hsts_max_age=int(os.getenv("HSTS_MAX_AGE", "31536000")),
             smtp_enabled=_env_bool("SMTP_ENABLED", False),
             smtp_host=os.getenv("SMTP_HOST", ""),
             smtp_port=int(os.getenv("SMTP_PORT", "587")),

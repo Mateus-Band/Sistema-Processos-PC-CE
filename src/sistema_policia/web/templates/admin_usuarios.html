@@ -44,8 +44,8 @@
           <input type="email" id="u_email" name="email" placeholder="servidor@pc.ce.gov.br">
         </div>
         <div>
-          <label for="u_senha">Senha inicial (mín. 6 caracteres)</label>
-          <input type="password" id="u_senha" name="senha" required minlength="6">
+          <label for="u_senha">Senha inicial (mín. 8 caracteres)</label>
+          <input type="password" id="u_senha" name="senha" required minlength="8">
         </div>
       </div>
       <div style="margin-top:12px;">
@@ -147,7 +147,7 @@
           {% else %}
           <form method="post" action="/admin/usuarios/{{ u.id }}/senha" class="btn-row">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <input type="password" name="nova_senha" placeholder="Nova senha" minlength="6" required style="width:140px;padding:4px 6px;">
+            <input type="password" name="nova_senha" placeholder="Nova senha" minlength="8" required style="width:140px;padding:4px 6px;">
             <button type="submit" class="btn btn-secondary btn-sm">Trocar</button>
           </form>
           {% endif %}

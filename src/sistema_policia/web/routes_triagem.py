@@ -32,6 +32,69 @@ from sistema_policia.web.deps import (
 
 router = APIRouter()
 
+_UPLOAD_CHUNK_BYTES = 1024 * 1024
+
+
+class _UploadValidationError(Exception):
+    def __init__(self, message: str, status_code: int = 400) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+
+
+async def _ler_upload_pdf_seguro(
+    arquivo: UploadFile,
+    *,
+    max_bytes: int,
+    max_mb: int,
+    restante_lote: int | None = None,
+    max_batch_mb: int = 200,
+) -> bytes:
+    """Lê o upload em chunks validando cabeçalho %PDF- e limites antes de consumir RAM."""
+    chunks: list[bytes] = []
+    total = 0
+    cabecalho_ok = False
+    amostra_inicio = b""
+    limite_lote = restante_lote if restante_lote is not None else max_bytes
+
+    try:
+        while True:
+            pedaco = await arquivo.read(_UPLOAD_CHUNK_BYTES)
+            if not pedaco:
+                break
+            total += len(pedaco)
+            if total > max_bytes:
+                raise _UploadValidationError(
+                    f"Arquivo excede o limite de {max_mb} MB.",
+                    status_code=413,
+                )
+            if total > limite_lote:
+                raise _UploadValidationError(
+                    f"O lote excede o limite total de {max_batch_mb} MB.",
+                    status_code=413,
+                )
+            if not cabecalho_ok:
+                amostra_inicio = (amostra_inicio + pedaco).lstrip()
+                if len(amostra_inicio) >= 5:
+                    if not amostra_inicio.startswith(b"%PDF-"):
+                        raise _UploadValidationError(
+                            "Arquivo inválido: cabeçalho %PDF- não encontrado.",
+                            status_code=400,
+                        )
+                    cabecalho_ok = True
+            chunks.append(pedaco)
+    finally:
+        await arquivo.close()
+
+    if total == 0:
+        raise _UploadValidationError("Arquivo vazio.", status_code=400)
+    if not cabecalho_ok and not amostra_inicio.startswith(b"%PDF-"):
+        raise _UploadValidationError(
+            "Arquivo inválido: cabeçalho %PDF- não encontrado.",
+            status_code=400,
+        )
+    return b"".join(chunks)
+
 
 @router.get("/triagem")
 def triagem_page(
@@ -109,20 +172,49 @@ async def triagem_upload(
 ):
     usuario = exigir_usuario(request)
     validar_csrf(usuario, csrf_token)
+    settings = get_settings(request)
+
+    if len(arquivos) > settings.max_batch_files:
+        for arq in arquivos:
+            await arq.close()
+        return redirect_com_flash(
+            "/triagem",
+            "erro",
+            f"O lote excede o limite máximo de {settings.max_batch_files} arquivos por envio.",
+        )
 
     lote: list[tuple[str, bytes]] = []
+    erros_leitura: list[dict] = []
+    bytes_lote = 0
     for arq in arquivos:
-        conteudo = await arq.read()
-        if arq.filename or conteudo:
+        restante = settings.max_batch_upload_bytes - bytes_lote
+        try:
+            conteudo = await _ler_upload_pdf_seguro(
+                arq,
+                max_bytes=settings.max_upload_bytes,
+                max_mb=settings.max_upload_mb,
+                restante_lote=restante,
+                max_batch_mb=settings.max_batch_upload_mb,
+            )
+            bytes_lote += len(conteudo)
             lote.append((arq.filename or "processo.pdf", conteudo))
+        except _UploadValidationError as exc:
+            if exc.status_code == 413 and "lote" in exc.message.lower():
+                return redirect_com_flash("/triagem", "erro", exc.message)
+            if not arq.filename and exc.message == "Arquivo vazio.":
+                continue
+            erros_leitura.append({"arquivo": arq.filename or "processo.pdf", "erro": exc.message})
 
-    if not lote:
+    if not lote and not erros_leitura:
         return redirect_com_flash("/triagem", "erro", "Selecione ao menos um arquivo PDF.")
+    if not lote:
+        msg_erros = "; ".join(f"{e['arquivo']}: {e['erro']}" for e in erros_leitura)
+        return redirect_com_flash("/triagem", "erro", f"{len(erros_leitura)} arquivo(s) com erro: {msg_erros}")
 
     modo_norm = (modo or "lote").strip().lower()
     confirmado = confirmar_atualizacao == "1"
     if modo_norm == "unitario":
-        if len(lote) != 1:
+        if len(lote) + len(erros_leitura) != 1:
             return redirect_com_flash("/triagem", "erro", "A entrada unitária aceita apenas 1 PDF por vez.")
         if not confirmado and len(resumo_gabinete.strip()) < 3:
             return redirect_com_flash(
@@ -147,7 +239,7 @@ async def triagem_upload(
     try:
         resultados = receber_pdfs(
             get_db(request),
-            get_settings(request),
+            settings,
             lote,
             int(usuario["id"]),
             dados_manuais=dados_manuais,
@@ -157,7 +249,7 @@ async def triagem_upload(
     except ValueError as exc:
         return redirect_com_flash("/triagem", "erro", str(exc))
 
-    erros = [r for r in resultados if "erro" in r]
+    erros = [*erros_leitura, *[r for r in resultados if "erro" in r]]
     pendentes_conf = [r for r in resultados if r.get("pendente_confirmacao")]
     ok = [r for r in resultados if "erro" not in r and not r.get("pendente_confirmacao")]
     retornos = sum(1 for r in ok if r.get("foi_retorno"))
@@ -301,11 +393,14 @@ async def api_preview_pdf(
     validar_csrf(usuario, csrf_header)
 
     settings = get_settings(request)
-    pdf_bytes = await arquivo.read()
-    if not pdf_bytes:
-        return JSONResponse({"erro": "Arquivo vazio."}, status_code=400)
-    if len(pdf_bytes) > settings.max_upload_bytes:
-        return JSONResponse({"erro": f"Arquivo excede {settings.max_upload_mb} MB."}, status_code=400)
+    try:
+        pdf_bytes = await _ler_upload_pdf_seguro(
+            arquivo,
+            max_bytes=settings.max_upload_bytes,
+            max_mb=settings.max_upload_mb,
+        )
+    except _UploadValidationError as exc:
+        return JSONResponse({"erro": exc.message}, status_code=exc.status_code)
 
     try:
         extraido = extrair_dados_pdf_suite(pdf_bytes, filename=arquivo.filename or "")

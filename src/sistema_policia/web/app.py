@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from sistema_policia.config import Settings
 from sistema_policia.db import connect_db, init_db
-from sistema_policia.security import garantir_admin_inicial
+from sistema_policia.security import LoginRateLimiter, garantir_admin_inicial
 from sistema_policia.services.alertas import verificar_e_disparar_alertas
 from sistema_policia.services.notificacoes import NotificationBroker
 from sistema_policia.web import (
@@ -22,7 +22,7 @@ from sistema_policia.web import (
     routes_processos,
     routes_triagem,
 )
-from sistema_policia.web.deps import STATIC_DIR, obter_usuario_atual
+from sistema_policia.web.deps import STATIC_DIR, fechar_db_request, obter_usuario_atual
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.settings = cfg
         app.state.db = conn
         app.state.broker = NotificationBroker()
+        app.state.login_limiter = LoginRateLimiter(
+            cfg.login_max_attempts,
+            cfg.login_window_seconds,
+            cfg.login_lockout_seconds,
+        )
 
         async def _worker_alertas() -> None:
             while True:
@@ -79,7 +84,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def security_headers_middleware(request: Request, call_next):
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        finally:
+            fechar_db_request(request)
         response.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; frame-src 'self' blob:; object-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'",
@@ -87,6 +95,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
+        if cfg.cookie_secure or request.url.scheme == "https":
+            response.headers.setdefault(
+                "Strict-Transport-Security",
+                f"max-age={cfg.hsts_max_age}; includeSubDomains",
+            )
         return response
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

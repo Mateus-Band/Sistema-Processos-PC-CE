@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 from fastapi import APIRouter, Form, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 
@@ -295,14 +298,15 @@ def processo_pdf_stream(
         raise HTTPException(status_code=404, detail="Arquivo PDF não encontrado.")
 
     meta, caminho = encontrado
+    nome_seguro = Path(str(meta["nome_original"] or "processo.pdf")).name
+    nome_seguro = re.sub(r'[\r\n"\\]+', "_", nome_seguro).strip() or "processo.pdf"
     disposition = "attachment" if download == 1 else "inline"
     return FileResponse(
         path=str(caminho),
         media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'{disposition}; filename="{meta["nome_original"]}"',
-            "X-Content-Type-Options": "nosniff",
-        },
+        filename=nome_seguro,
+        content_disposition_type=disposition,
+        headers={"X-Content-Type-Options": "nosniff"},
     )
 
 

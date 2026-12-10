@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS usuarios (
     disponibilidade TEXT NOT NULL DEFAULT 'ATIVO' CHECK (disponibilidade IN ('ATIVO', 'FERIAS', 'AFASTADO')),
     ativo INTEGER NOT NULL DEFAULT 1,
     is_principal INTEGER NOT NULL DEFAULT 0,
+    precisa_trocar_senha INTEGER NOT NULL DEFAULT 0,
     criado_em TEXT NOT NULL
 );
 
@@ -315,6 +316,7 @@ def _migrar_usuarios(conn: sqlite3.Connection) -> None:
         conn.execute("PRAGMA foreign_keys=OFF;")
         try:
             sel_principal = "is_principal" if "is_principal" in cols else "0"
+            sel_troca = "precisa_trocar_senha" if "precisa_trocar_senha" in cols else "0"
             conn.execute("BEGIN;")
             conn.execute("DROP TABLE IF EXISTS usuarios_new;")
             conn.execute(
@@ -329,6 +331,7 @@ def _migrar_usuarios(conn: sqlite3.Connection) -> None:
                     disponibilidade TEXT NOT NULL DEFAULT 'ATIVO' CHECK (disponibilidade IN ('ATIVO', 'FERIAS', 'AFASTADO')),
                     ativo INTEGER NOT NULL DEFAULT 1,
                     is_principal INTEGER NOT NULL DEFAULT 0,
+                    precisa_trocar_senha INTEGER NOT NULL DEFAULT 0,
                     criado_em TEXT NOT NULL
                 );
                 """
@@ -337,12 +340,12 @@ def _migrar_usuarios(conn: sqlite3.Connection) -> None:
                 f"""
                 INSERT INTO usuarios_new (
                     id, username, nome_completo, email, senha_hash,
-                    papel, disponibilidade, ativo, is_principal, criado_em
+                    papel, disponibilidade, ativo, is_principal, precisa_trocar_senha, criado_em
                 )
                 SELECT
                     id, username, nome_completo, email, senha_hash,
                     CASE WHEN papel = 'TRIADOR' THEN 'CATALOGADOR' ELSE papel END,
-                    disponibilidade, ativo, {sel_principal}, criado_em
+                    disponibilidade, ativo, {sel_principal}, {sel_troca}, criado_em
                 FROM usuarios;
                 """
             )
@@ -355,8 +358,11 @@ def _migrar_usuarios(conn: sqlite3.Connection) -> None:
             raise
         finally:
             conn.execute("PRAGMA foreign_keys=ON;")
-    elif "is_principal" not in cols:
-        conn.execute("ALTER TABLE usuarios ADD COLUMN is_principal INTEGER NOT NULL DEFAULT 0")
+    else:
+        if "is_principal" not in cols:
+            conn.execute("ALTER TABLE usuarios ADD COLUMN is_principal INTEGER NOT NULL DEFAULT 0")
+        if "precisa_trocar_senha" not in cols:
+            conn.execute("ALTER TABLE usuarios ADD COLUMN precisa_trocar_senha INTEGER NOT NULL DEFAULT 0")
 
     tem_principal = int(conn.execute("SELECT COUNT(*) FROM usuarios WHERE is_principal = 1").fetchone()[0])
     if tem_principal == 0:
