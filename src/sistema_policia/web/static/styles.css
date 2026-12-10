@@ -888,3 +888,37 @@ textarea {
   color: #7f1d1d;
   font-weight: 700;
 }
+
+.date-br-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.date-br-wrap .input-data-br {
+  flex: 1;
+}
+
+.date-native-hidden {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  border: 0;
+  padding: 0;
+}
+
+.danger-zone {
+  border-left: 4px solid var(--danger);
+  background: #fff5f5;
+}
+
+.btn-som-pendente {
+  background: var(--gold) !important;
+  color: #1c2620 !important;
+  border-color: #fff !important;
+}

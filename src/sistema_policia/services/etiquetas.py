@@ -172,6 +172,46 @@ def alternar_ativo_etiqueta(
     conn.commit()
 
 
+def excluir_etiqueta(
+    conn: sqlite3.Connection,
+    etiqueta_id: int,
+    ator_id: int | None = None,
+) -> str:
+    """Remove definitivamente uma etiqueta personalizada e atualiza o FTS5 dos processos afetados."""
+    atual = obter_etiqueta(conn, etiqueta_id)
+    if atual is None:
+        raise ValueError("Etiqueta não encontrada.")
+    if atual["sistema"] == 1:
+        raise ValueError("A etiqueta de sistema 'Outros' não pode ser removida.")
+
+    afetados = [
+        int(r["processo_id"])
+        for r in conn.execute(
+            "SELECT processo_id FROM processo_etiquetas WHERE etiqueta_id = ?",
+            (etiqueta_id,),
+        ).fetchall()
+    ]
+
+    agora = agora_iso()
+    conn.execute("DELETE FROM etiquetas WHERE id = ?", (etiqueta_id,))
+    conn.execute(
+        """
+        INSERT INTO auditoria (processo_id, usuario_id, acao, resumo, detalhes_json, criado_em)
+        VALUES (NULL, ?, 'EXCLUIR_ETIQUETA', ?, ?, ?)
+        """,
+        (
+            ator_id,
+            f"Etiqueta removida: {atual['nome']}",
+            json.dumps({"etiqueta_id": etiqueta_id, "nome": atual["nome"]}, ensure_ascii=False),
+            agora,
+        ),
+    )
+    for pid in afetados:
+        sync_processo_fts(conn, pid)
+    conn.commit()
+    return str(atual["nome"])
+
+
 def definir_etiquetas_processo(
     conn: sqlite3.Connection,
     processo_id: int,

@@ -191,7 +191,11 @@
           </div>
           <div>
             <label for="prazo_reatrib">Prazo</label>
-            <input type="date" id="prazo_reatrib" name="prazo" value="{{ proc.prazo or '' }}">
+            <div class="date-br-wrap">
+              <input type="text" class="input-data-br" id="prazo_reatrib" name="prazo" value="{{ proc.prazo|data_input_br }}" placeholder="dd/mm/aaaa" maxlength="10" inputmode="numeric" autocomplete="off">
+              <button type="button" class="btn btn-secondary btn-sm btn-date-picker" data-date-for="prazo_reatrib" title="Escolher no calendário">Cal.</button>
+              <input type="date" class="date-native-hidden" data-date-sync="prazo_reatrib" value="{{ proc.prazo or '' }}" tabindex="-1" aria-hidden="true">
+            </div>
           </div>
           <div class="full">
             <label for="cat_reatrib">Tag / Categoria interna</label>
@@ -209,7 +213,7 @@
     </div>
     {% elif usuario.papel == 'ADMIN' %}
     <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-      <span class="muted">Visão em Modo Consulta. Ative a edição para reatribuir ou editar este processo.</span>
+      <span class="muted">Visão em Modo Consulta. Ative a edição para reatribuir, editar ou excluir este processo.</span>
       <form method="post" action="/admin/modo-edicao" class="inline-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="ativo" value="1">
@@ -277,6 +281,21 @@
         </tbody>
       </table>
     </div>
+
+    {% if usuario.papel == 'ADMIN' and modo_edicao %}
+    <div class="card danger-zone">
+      <div class="page-header" style="margin-bottom:4px;">
+        <div>
+          <h3 style="margin:0;color:var(--danger);">Excluir Processo do Sistema</h3>
+          <span class="muted text-sm">Remove permanentemente o processo {{ proc.nup }}, seu histórico e todos os PDFs armazenados.</span>
+        </div>
+        <form method="post" action="/processos/{{ proc.id }}/excluir" class="inline-form" data-confirm="ATENÇÃO: Excluir definitivamente o processo {{ proc.nup }} e todos os seus PDFs do sistema? Esta ação não pode ser desfeita.">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn btn-danger">Excluir Processo</button>
+        </form>
+      </div>
+    </div>
+    {% endif %}
   </div>
 </div>
 
@@ -308,7 +327,11 @@
       </div>
       <div style="margin-bottom:14px;">
         <label for="despacho_prazo_retorno">Prazo de Volta / Retorno (opcional)</label>
-        <input type="date" id="despacho_prazo_retorno" name="prazo_retorno">
+        <div class="date-br-wrap">
+          <input type="text" class="input-data-br" id="despacho_prazo_retorno" name="prazo_retorno" placeholder="dd/mm/aaaa" maxlength="10" inputmode="numeric" autocomplete="off">
+          <button type="button" class="btn btn-secondary btn-sm btn-date-picker" data-date-for="despacho_prazo_retorno" title="Escolher no calendário">Cal.</button>
+          <input type="date" class="date-native-hidden" data-date-sync="despacho_prazo_retorno" tabindex="-1" aria-hidden="true">
+        </div>
         <div class="btn-row" style="margin-top:6px;">
           <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="despacho_prazo_retorno" data-prazo-dias="2">+2d</button>
           <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="despacho_prazo_retorno" data-prazo-dias="5">+5d</button>

@@ -41,6 +41,16 @@ def _formatar_data_br(valor: str | None) -> str:
     return valor
 
 
+def _formatar_data_input_br(valor: str | None) -> str:
+    if not valor:
+        return ""
+    parte = valor.strip()[:10]
+    if len(parte) == 10 and parte[4] == "-" and parte[7] == "-":
+        yyyy, mm, dd = parte.split("-")
+        return f"{dd}/{mm}/{yyyy}"
+    return parte
+
+
 def _prazo_humano(prazo: str | None, status: str = "") -> dict:
     if not prazo:
         return {"texto": "Sem prazo", "classe": "normal"}
@@ -76,6 +86,7 @@ def _carga_nivel(abertos: int, atrasados: int = 0, urgentes: int = 0) -> dict:
 
 
 templates.env.filters["data_br"] = _formatar_data_br
+templates.env.filters["data_input_br"] = _formatar_data_input_br
 templates.env.globals["prazo_humano"] = _prazo_humano
 templates.env.globals["carga_nivel"] = _carga_nivel
 

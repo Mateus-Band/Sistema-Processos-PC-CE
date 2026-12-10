@@ -3,6 +3,22 @@
 
   var CSRF_GLOBAL = (document.body && document.body.getAttribute("data-csrf")) || "";
   var alertaController = null;
+  var sharedAudioCtx = null;
+  var somPendenteNivel = null;
+
+  function isoParaBr(val) {
+    if (!val) return "";
+    var s = String(val).trim().slice(0, 10);
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    return m ? (m[3] + "/" + m[2] + "/" + m[1]) : s;
+  }
+
+  function brParaIso(val) {
+    if (!val) return "";
+    var s = String(val).trim().slice(0, 10);
+    var m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s);
+    return m ? (m[3] + "-" + m[2] + "-" + m[1]) : "";
+  }
 
   // 1. Conexão SSE para notificações em tempo real na LAN
   function iniciarSSE() {
@@ -178,6 +194,7 @@
     var retornoDesc = document.getElementById("preview-retorno-desc");
     var btnSim = document.getElementById("btn-unitario-sim");
     var btnCancelar = document.getElementById("btn-unitario-cancelar");
+    var btnLimpar = document.getElementById("btn-unitario-limpar");
     var btnDevolver = document.getElementById("btn-unitario-devolver");
     var unitSemBox = document.getElementById("unit-semelhantes-box");
     var unitRelInputs = document.getElementById("unit-relacionados-inputs");
@@ -246,6 +263,9 @@
     if (btnCancelar) {
       btnCancelar.addEventListener("click", resetarUnitario);
     }
+    if (btnLimpar) {
+      btnLimpar.addEventListener("click", resetarUnitario);
+    }
 
     async function processarArquivo(file) {
       if (!file) return;
@@ -292,7 +312,10 @@
         if (assuntoEl) assuntoEl.value = data.assunto || "";
         if (prioEl && data.prioridade_sugerida) prioEl.value = data.prioridade_sugerida;
         if (prazoEl) {
-          prazoEl.value = data.prazo_sugerido || data.prazo_existente || "";
+          var isoVal = data.prazo_sugerido || data.prazo_existente || "";
+          prazoEl.value = isoParaBr(isoVal);
+          var syncUnit = document.querySelector('.date-native-hidden[data-date-sync="unit_prazo"]');
+          if (syncUnit) syncUnit.value = isoVal;
         }
 
         ultimoTrecho = data.trecho_sugerido || "";
@@ -461,7 +484,14 @@
         var yyyy = dt.getFullYear();
         var mm = String(dt.getMonth() + 1).padStart(2, "0");
         var dd = String(dt.getDate()).padStart(2, "0");
-        inputPrazo.value = yyyy + "-" + mm + "-" + dd;
+        var iso = yyyy + "-" + mm + "-" + dd;
+        if (inputPrazo.classList.contains("input-data-br") || inputPrazo.type !== "date") {
+          inputPrazo.value = dd + "/" + mm + "/" + yyyy;
+          var syncEl = document.querySelector('.date-native-hidden[data-date-sync="' + targetId + '"]');
+          if (syncEl) syncEl.value = iso;
+        } else {
+          inputPrazo.value = iso;
+        }
       });
     });
 
@@ -907,35 +937,169 @@
   }
 
   // 11. Motor de Alertas Alarmantes (Web Audio local + popup + soneca com comentário)
+  function obterAudioCtx() {
+    var AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
+      sharedAudioCtx = new AudioCtx();
+    }
+    return sharedAudioCtx;
+  }
+
+  function emitirBipsNoCtx(ctx, nivel) {
+    var freqs = nivel === "CRITICO" ? [880, 1046, 880] : [660, 784];
+    var inicio = ctx.currentTime + 0.02;
+    freqs.forEach(function (freq, idx) {
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, inicio + idx * 0.22);
+      gain.gain.setValueAtTime(0.001, inicio + idx * 0.22);
+      gain.gain.exponentialRampToValueAtTime(0.22, inicio + idx * 0.22 + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, inicio + idx * 0.22 + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(inicio + idx * 0.22);
+      osc.stop(inicio + idx * 0.22 + 0.19);
+    });
+  }
+
+  function atualizarBotaoSomPendente(pendente) {
+    var btnSom = document.getElementById("btn-alerta-som");
+    if (!btnSom) return;
+    btnSom.classList.toggle("btn-som-pendente", Boolean(pendente));
+    btnSom.textContent = pendente ? "Som (clique para ativar)" : "Som";
+  }
+
   function tocarSomAlerta(nivel) {
     try {
-      var AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      var ctx = new AudioCtx();
-      if (ctx.state === "suspended" && ctx.resume) {
-        ctx.resume().catch(function () {});
+      var ctx = obterAudioCtx();
+      if (!ctx) return;
+      if (ctx.state === "running") {
+        somPendenteNivel = null;
+        atualizarBotaoSomPendente(false);
+        emitirBipsNoCtx(ctx, nivel);
+        return;
       }
-      var freqs = nivel === "CRITICO" ? [880, 1046, 880] : [660, 784];
-      var inicio = ctx.currentTime;
-      freqs.forEach(function (freq, idx) {
-        var osc = ctx.createOscillator();
-        var gain = ctx.createGain();
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(freq, inicio + idx * 0.22);
-        gain.gain.setValueAtTime(0.001, inicio + idx * 0.22);
-        gain.gain.exponentialRampToValueAtTime(0.18, inicio + idx * 0.22 + 0.03);
-        gain.gain.exponentialRampToValueAtTime(0.001, inicio + idx * 0.22 + 0.18);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(inicio + idx * 0.22);
-        osc.stop(inicio + idx * 0.22 + 0.19);
-      });
-      setTimeout(function () {
-        if (ctx.close) ctx.close().catch(function () {});
-      }, 1500);
+      if (ctx.resume) {
+        ctx.resume().then(function () {
+          if (ctx.state === "running") {
+            somPendenteNivel = null;
+            atualizarBotaoSomPendente(false);
+            emitirBipsNoCtx(ctx, nivel);
+          } else {
+            somPendenteNivel = nivel;
+            atualizarBotaoSomPendente(true);
+          }
+        }).catch(function () {
+          somPendenteNivel = nivel;
+          atualizarBotaoSomPendente(true);
+        });
+      } else {
+        somPendenteNivel = nivel;
+        atualizarBotaoSomPendente(true);
+      }
     } catch (_err) {
-      // Silencioso caso navegador bloqueie áudio automático antes de interação
+      // Silencioso caso navegador não suporte Web Audio
     }
+  }
+
+  function iniciarDesbloqueioAudio() {
+    function tentarDesbloquear() {
+      var ctx = obterAudioCtx();
+      if (!ctx) return;
+      if (ctx.state === "suspended" && ctx.resume) {
+        ctx.resume().then(function () {
+          if (ctx.state === "running" && somPendenteNivel) {
+            var nivel = somPendenteNivel;
+            var modal = document.getElementById("alerta-prazo-modal");
+            somPendenteNivel = null;
+            atualizarBotaoSomPendente(false);
+            if (modal && modal.style.display !== "none") {
+              emitirBipsNoCtx(ctx, nivel);
+            }
+          }
+        }).catch(function () {});
+      } else if (ctx.state === "running" && somPendenteNivel) {
+        var nivelOk = somPendenteNivel;
+        var modalOk = document.getElementById("alerta-prazo-modal");
+        somPendenteNivel = null;
+        atualizarBotaoSomPendente(false);
+        if (modalOk && modalOk.style.display !== "none") {
+          emitirBipsNoCtx(ctx, nivelOk);
+        }
+      }
+    }
+    document.addEventListener("pointerdown", tentarDesbloquear);
+    document.addEventListener("keydown", tentarDesbloquear);
+  }
+
+  // 12. Máscara dd/mm/aaaa e calendário opcional
+  function iniciarDatasBR() {
+    document.querySelectorAll(".input-data-br").forEach(function (inp) {
+      inp.addEventListener("input", function () {
+        var dig = inp.value.replace(/\D/g, "").slice(0, 8);
+        var fmt = dig;
+        if (dig.length > 4) {
+          fmt = dig.slice(0, 2) + "/" + dig.slice(2, 4) + "/" + dig.slice(4);
+        } else if (dig.length > 2) {
+          fmt = dig.slice(0, 2) + "/" + dig.slice(2);
+        }
+        inp.value = fmt;
+        var sync = document.querySelector('.date-native-hidden[data-date-sync="' + inp.id + '"]');
+        if (sync) {
+          var iso = brParaIso(fmt);
+          if (iso) sync.value = iso;
+        }
+      });
+    });
+
+    document.querySelectorAll(".btn-date-picker").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var alvoId = btn.getAttribute("data-date-for");
+        if (!alvoId) return;
+        var visivel = document.getElementById(alvoId);
+        var hidden = document.querySelector('.date-native-hidden[data-date-sync="' + alvoId + '"]');
+        if (!hidden) return;
+        if (visivel) {
+          var iso = brParaIso(visivel.value);
+          if (iso) hidden.value = iso;
+        }
+        if (hidden.showPicker) {
+          try {
+            hidden.showPicker();
+            return;
+          } catch (_err) {
+            // Fallback abaixo
+          }
+        }
+        hidden.focus();
+        hidden.click();
+      });
+    });
+
+    document.querySelectorAll(".date-native-hidden").forEach(function (hidden) {
+      hidden.addEventListener("change", function () {
+        var alvoId = hidden.getAttribute("data-date-sync");
+        var visivel = alvoId ? document.getElementById(alvoId) : null;
+        if (visivel && hidden.value) {
+          visivel.value = isoParaBr(hidden.value);
+          visivel.dispatchEvent(new Event("input"));
+        }
+      });
+    });
+  }
+
+  // 13. Confirmação em formulários destrutivos (compatível com CSP)
+  function iniciarConfirmacoes() {
+    document.addEventListener("submit", function (e) {
+      var form = e.target;
+      if (!form || !form.getAttribute) return;
+      var msg = form.getAttribute("data-confirm");
+      if (msg && !window.confirm(msg)) {
+        e.preventDefault();
+      }
+    });
   }
 
   function iniciarAlertasPrazo() {
@@ -1109,6 +1273,9 @@
   }
 
   document.addEventListener("DOMContentLoaded", function () {
+    iniciarDesbloqueioAudio();
+    iniciarDatasBR();
+    iniciarConfirmacoes();
     iniciarSSE();
     iniciarAbas();
     iniciarTagPickers();

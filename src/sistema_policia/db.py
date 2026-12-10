@@ -4,7 +4,7 @@ import re
 import sqlite3
 import tarfile
 import tempfile
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -26,6 +26,26 @@ def agora_iso() -> str:
 def hoje_iso() -> str:
     """Retorna a data local no formato YYYY-MM-DD."""
     return agora_local().date().isoformat()
+
+
+def parse_data_entrada(valor: str | None) -> str | None:
+    """Aceita data em dd/mm/aaaa ou YYYY-MM-DD e normaliza para ISO YYYY-MM-DD."""
+    if valor is None:
+        return None
+    val = valor.strip()
+    if not val:
+        return None
+    if len(val) == 10 and val[2] == "/" and val[5] == "/":
+        dd, mm, yyyy = val.split("/")
+        if dd.isdigit() and mm.isdigit() and yyyy.isdigit():
+            return date(int(yyyy), int(mm), int(dd)).isoformat()
+        raise ValueError("Data inválida. Use o formato dd/mm/aaaa.")
+    if len(val) == 10 and val[4] == "-" and val[7] == "-":
+        try:
+            return date.fromisoformat(val).isoformat()
+        except ValueError as exc:
+            raise ValueError("Data inválida. Use o formato dd/mm/aaaa.") from exc
+    raise ValueError("Data inválida. Use o formato dd/mm/aaaa.")
 
 
 def connect_db(db_path: Path) -> sqlite3.Connection:

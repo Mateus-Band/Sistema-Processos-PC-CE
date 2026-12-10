@@ -121,7 +121,11 @@
             </div>
             <div>
               <label for="unit_prazo">Prazo (automático do Suite se houver, editável)</label>
-              <input type="date" id="unit_prazo" name="prazo_manual">
+              <div class="date-br-wrap">
+                <input type="text" class="input-data-br" id="unit_prazo" name="prazo_manual" placeholder="dd/mm/aaaa" maxlength="10" inputmode="numeric" autocomplete="off">
+                <button type="button" class="btn btn-secondary btn-sm btn-date-picker" data-date-for="unit_prazo" title="Escolher no calendário">Cal.</button>
+                <input type="date" class="date-native-hidden" data-date-sync="unit_prazo" tabindex="-1" aria-hidden="true">
+              </div>
               <div class="btn-row" style="margin-top:4px;">
                 <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="unit_prazo" data-prazo-dias="2">+2d</button>
                 <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="unit_prazo" data-prazo-dias="5">+5d</button>
@@ -149,8 +153,9 @@
             </div>
           </div>
 
-          <div style="margin-top:12px;">
+          <div class="btn-row" style="margin-top:12px;">
             <button type="submit" id="btn-unitario-submit" class="btn btn-ok">Catalogar PDF (e Distribuir se selecionado)</button>
+            <button type="button" id="btn-unitario-limpar" class="btn btn-secondary">Limpar / Cancelar PDF</button>
           </div>
           <div id="unit-semelhantes-box" class="similar-box" style="display:none;margin-top:12px;"></div>
         </div>
@@ -305,7 +310,11 @@
         </div>
         <div>
           <label for="prazo_dist">Prazo (editável)</label>
-          <input type="date" id="prazo_dist" name="prazo" value="{{ selecionado.prazo or '' }}">
+          <div class="date-br-wrap">
+            <input type="text" class="input-data-br" id="prazo_dist" name="prazo" value="{{ selecionado.prazo|data_input_br }}" placeholder="dd/mm/aaaa" maxlength="10" inputmode="numeric" autocomplete="off">
+            <button type="button" class="btn btn-secondary btn-sm btn-date-picker" data-date-for="prazo_dist" title="Escolher no calendário">Cal.</button>
+            <input type="date" class="date-native-hidden" data-date-sync="prazo_dist" value="{{ selecionado.prazo or '' }}" tabindex="-1" aria-hidden="true">
+          </div>
           <div class="btn-row" style="margin-top:4px;">
             <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="prazo_dist" data-prazo-dias="2">+2d</button>
             <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="prazo_dist" data-prazo-dias="5">+5d</button>
@@ -344,6 +353,15 @@
         <a href="/processos/{{ selecionado.id }}" class="btn btn-secondary">Abrir Ficha Completa</a>
       </div>
     </form>
+
+    {% if selecionado.status == 'AGUARDANDO_DISTRIBUICAO' and selecionado.qtd_entradas == 1 %}
+    <div style="margin-top:10px;text-align:right;">
+      <form method="post" action="/triagem/processos/{{ selecionado.id }}/descartar" class="inline-form" data-confirm="Cancelar e remover o PDF {{ selecionado.nup }} da fila de triagem? Esta ação apaga este arquivo enviado por engano.">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-danger btn-sm">Descartar PDF da Fila</button>
+      </form>
+    </div>
+    {% endif %}
 
     <div id="dist-semelhantes-box"
          class="similar-box"

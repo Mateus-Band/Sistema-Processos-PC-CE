@@ -235,6 +235,7 @@ def test_despachos_externos_e_alertas_com_soneca(settings_tmp: Settings):
 
         # Sobe processo com prazo em 2 dias (para testar diferença de visibilidade Analista vs ADM)
         hoje = agora_local().date()
+        hoje_str = hoje.isoformat()
         em_2d = (hoje + timedelta(days=2)).isoformat()
         amanha = (hoje + timedelta(days=1)).isoformat()
 
@@ -277,14 +278,31 @@ def test_despachos_externos_e_alertas_com_soneca(settings_tmp: Settings):
         )
         assert "obrigatória" in desp_vazio.text
 
-        # Despacho válido para ASJUR com retorno previsto para AMANHÃ -> muda status automaticamente para AGUARDANDO_RETORNO
+        # Despacho válido para ASJUR com retorno previsto para AMANHÃ -> ADM ainda NÃO recebe alerta
+        desp_amanha = client_ana.post(
+            f"/processos/{proc['id']}/despachar",
+            data={
+                "csrf_token": csrf_ana,
+                "setor_id": str(s_asjur["id"]),
+                "anotacao": "Encaminhado inicialmente para retorno amanhã.",
+                "prazo_retorno": amanha,
+            },
+            follow_redirects=True,
+        )
+        assert desp_amanha.status_code == 200
+        assert not any(
+            a["origem"] == "DESPACHO"
+            for a in client_chefe.get("/api/alertas/ativos").json()["alertas"]
+        )
+
+        # Despacho atualizado para retorno HOJE -> status AGUARDANDO_RETORNO e ADM passa a receber alerta CRÍTICO!
         desp_ok = client_ana.post(
             f"/processos/{proc['id']}/despachar",
             data={
                 "csrf_token": csrf_ana,
                 "setor_id": str(s_asjur["id"]),
                 "anotacao": "Encaminhado para parecer jurídico conclusivo da ASJUR.",
-                "prazo_retorno": amanha,
+                "prazo_retorno": hoje_str,
             },
             follow_redirects=True,
         )
@@ -297,7 +315,6 @@ def test_despachos_externos_e_alertas_com_soneca(settings_tmp: Settings):
         assert "10051.080001/2026-44" in aba_desp.text
         assert "ASJUR - Assessoria Jurídica" in aba_desp.text
 
-        # Agora com retorno do despacho para AMANHÃ (<= 1d): ADM também passa a receber alerta CRÍTICO!
         al_adm_ret = client_chefe.get("/api/alertas/ativos").json()["alertas"]
         assert any(a["origem"] == "DESPACHO" and a["nivel"] == "CRITICO" for a in al_adm_ret)
 

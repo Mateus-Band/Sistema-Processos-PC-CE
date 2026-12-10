@@ -5,9 +5,10 @@ import html
 import json
 import re
 import secrets
+import shutil
 import sqlite3
 import unicodedata
-from datetime import date, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 from sistema_policia.config import Settings
@@ -15,6 +16,7 @@ from sistema_policia.db import (
     agora_iso,
     agora_local,
     hoje_iso,
+    parse_data_entrada,
     sanitize_fts_query,
     sync_processo_fts,
 )
@@ -68,13 +70,7 @@ def _sanitizar_nome_arquivo(filename: str) -> str:
 
 
 def _validar_prazo(prazo: str | None) -> str | None:
-    if prazo is None:
-        return None
-    val = prazo.strip()
-    if not val:
-        return None
-    date.fromisoformat(val)
-    return val
+    return parse_data_entrada(prazo)
 
 
 def registrar_auditoria(
@@ -701,15 +697,18 @@ def listar_carga_analistas(conn: sqlite3.Connection) -> list[dict]:
 
 
 def sugerir_analista_menor_carga(carga_analistas: list[dict]) -> int | None:
-    """Sugere o responsável ATIVO com menor carga ponderada na catalogação."""
-    disponiveis = [a for a in carga_analistas if a["disponibilidade"] == "ATIVO"]
+    """Sugere o analista ATIVO (nunca ADMs/Chefia) com menor carga ponderada."""
+    disponiveis = [
+        a
+        for a in carga_analistas
+        if a["disponibilidade"] == "ATIVO" and a.get("papel", "ANALISTA") == "ANALISTA"
+    ]
     if not disponiveis:
         return None
     disponiveis.sort(
         key=lambda a: (
             int(a["total_abertos"]) + int(a["total_urgentes"]),
             int(a["total_atrasados"]),
-            0 if a.get("papel", "ANALISTA") == "ANALISTA" else 1,
             a["ultima_distribuicao_em"] or "",
             int(a["id"]),
         )
@@ -1765,3 +1764,63 @@ def cancelar_atualizacao_pendente(
     conn.execute("DELETE FROM atualizacoes_pendentes WHERE id = ?", (pendente_id,))
     conn.commit()
     return True
+
+
+def excluir_processo(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    processo_id: int,
+    ator_id: int,
+    *,
+    apenas_triagem_nova: bool = False,
+) -> str:
+    """Exclui um processo, seus vínculos FTS5 e PDFs em disco."""
+    proc = conn.execute(
+        "SELECT id, nup, assunto, resumo_gabinete, status, qtd_entradas FROM processos WHERE id = ?",
+        (processo_id,),
+    ).fetchone()
+    if proc is None:
+        raise ValueError("Processo não encontrado.")
+
+    if apenas_triagem_nova and (
+        str(proc["status"]) != "AGUARDANDO_DISTRIBUICAO" or int(proc["qtd_entradas"] or 1) > 1
+    ):
+        raise ValueError(
+            "Apenas PDFs recém-enviados na fila de triagem podem ser descartados aqui. "
+            "Para excluir processos já tramitados, solicite a um Administrador."
+        )
+
+    pendentes_temp = [
+        str(r["caminho_temp"])
+        for r in conn.execute(
+            "SELECT caminho_temp FROM atualizacoes_pendentes WHERE processo_id = ?",
+            (processo_id,),
+        ).fetchall()
+    ]
+    pasta_pdf = settings.pdfs_dir.resolve() / f"proc_{processo_id}"
+    nup = str(proc["nup"])
+
+    conn.execute("DELETE FROM processos_fts WHERE rowid = ?", (processo_id,))
+    conn.execute("DELETE FROM processos WHERE id = ?", (processo_id,))
+    acao = "DESCARTAR_TRIAGEM" if apenas_triagem_nova else "EXCLUIR_PROCESSO"
+    desc = str(proc["resumo_gabinete"] or proc["assunto"] or "")
+    registrar_auditoria(
+        conn,
+        None,
+        ator_id,
+        acao,
+        f"Processo {nup} {'descartado da triagem' if apenas_triagem_nova else 'excluído do sistema'} ({desc})",
+        {"processo_id_excluido": processo_id, "nup": nup},
+    )
+    conn.commit()
+
+    if pasta_pdf.is_relative_to(settings.pdfs_dir.resolve()) and pasta_pdf.exists():
+        shutil.rmtree(pasta_pdf, ignore_errors=True)
+    for nome_temp in pendentes_temp:
+        try:
+            caminho_temp = _resolver_caminho_pendente(settings, nome_temp)
+            caminho_temp.unlink(missing_ok=True)
+        except (ValueError, OSError):
+            pass
+
+    return nup

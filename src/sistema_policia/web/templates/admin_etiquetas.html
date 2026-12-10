@@ -74,17 +74,23 @@
             {% if et.sistema == 1 %}
               <span class="badge badge-info">Sistema (fixa)</span>
             {% else %}
-              <form method="post" action="/admin/etiquetas/{{ et.id }}/ativo" class="inline-form">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="ativo" value="{{ 0 if et.ativo else 1 }}">
-                {% if et.ativo %}
-                  <span class="badge badge-ok">Ativa</span>
-                  <button type="submit" class="btn btn-danger btn-sm">Desativar</button>
-                {% else %}
-                  <span class="badge badge-normal">Inativa</span>
-                  <button type="submit" class="btn btn-ok btn-sm">Reativar</button>
-                {% endif %}
-              </form>
+              <div class="btn-row">
+                <form method="post" action="/admin/etiquetas/{{ et.id }}/ativo" class="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="ativo" value="{{ 0 if et.ativo else 1 }}">
+                  {% if et.ativo %}
+                    <span class="badge badge-ok">Ativa</span>
+                    <button type="submit" class="btn btn-secondary btn-sm">Desativar</button>
+                  {% else %}
+                    <span class="badge badge-normal">Inativa</span>
+                    <button type="submit" class="btn btn-ok btn-sm">Reativar</button>
+                  {% endif %}
+                </form>
+                <form method="post" action="/admin/etiquetas/{{ et.id }}/excluir" class="inline-form" data-confirm="Excluir definitivamente a etiqueta '{{ et.nome }}'? Ela será removida dos processos vinculados.">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button type="submit" class="btn btn-danger btn-sm">Excluir</button>
+                </form>
+              </div>
             {% endif %}
           </td>
         </tr>

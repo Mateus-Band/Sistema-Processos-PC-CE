@@ -15,6 +15,7 @@ from sistema_policia.services.etiquetas import (
     alternar_ativo_etiqueta,
     atualizar_etiqueta,
     criar_etiqueta,
+    excluir_etiqueta,
     listar_etiquetas,
 )
 from sistema_policia.services.processos import listar_auditoria_recente
@@ -236,6 +237,21 @@ def admin_etiqueta_ativo(
             get_db(request), etiqueta_id, ativo == 1, ator_id=int(usuario["id"])
         )
         return redirect_com_flash("/admin/etiquetas", "sucesso", "Status da etiqueta atualizado.")
+    except ValueError as exc:
+        return redirect_com_flash("/admin/etiquetas", "erro", str(exc))
+
+
+@router.post("/admin/etiquetas/{etiqueta_id}/excluir")
+def admin_excluir_etiqueta(
+    request: Request,
+    etiqueta_id: int,
+    csrf_token: str = Form(...),
+):
+    usuario = exigir_papeis(request, ("ADMIN",))
+    validar_csrf(usuario, csrf_token)
+    try:
+        nome = excluir_etiqueta(get_db(request), etiqueta_id, ator_id=int(usuario["id"]))
+        return redirect_com_flash("/admin/etiquetas", "sucesso", f"Etiqueta '{nome}' removida.")
     except ValueError as exc:
         return redirect_com_flash("/admin/etiquetas", "erro", str(exc))
 

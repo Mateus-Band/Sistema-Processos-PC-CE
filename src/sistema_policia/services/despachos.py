@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from datetime import date, timedelta
+from datetime import timedelta
 
-from sistema_policia.db import agora_iso, agora_local, hoje_iso, sync_processo_fts
+from sistema_policia.db import agora_iso, agora_local, hoje_iso, parse_data_entrada, sync_processo_fts
 
 STATUS_DESPACHO_VALIDOS = ("EM_TRANSITO", "RETORNADO")
 STATUS_DESPACHO_LABELS = {
@@ -39,13 +39,7 @@ def _registrar_auditoria(
 
 
 def _validar_prazo_opcional(prazo: str | None) -> str | None:
-    if prazo is None:
-        return None
-    val = prazo.strip()
-    if not val:
-        return None
-    date.fromisoformat(val)
-    return val
+    return parse_data_entrada(prazo)
 
 
 def listar_setores(conn: sqlite3.Connection, apenas_ativos: bool = True) -> list[dict]:

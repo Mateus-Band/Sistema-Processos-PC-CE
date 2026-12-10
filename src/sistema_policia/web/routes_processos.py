@@ -14,6 +14,7 @@ from sistema_policia.services.processos import (
     buscar_processos,
     desvincular_processos_relacionados,
     distribuir_ou_reatribuir_processo,
+    excluir_processo,
     listar_carga_analistas,
     obter_arquivo_processo,
     obter_processo_detalhe,
@@ -23,6 +24,7 @@ from sistema_policia.services.processos import (
 )
 from sistema_policia.web.deps import (
     _formatar_data_br,
+    exigir_papeis,
     exigir_usuario,
     get_broker,
     get_db,
@@ -342,3 +344,24 @@ def processo_desrelacionar(
     validar_csrf(usuario, csrf_token)
     desvincular_processos_relacionados(get_db(request), processo_id, alvo_id, int(usuario["id"]))
     return redirect_com_flash(f"/processos/{processo_id}", "sucesso", "Vínculo entre processos removido.")
+
+
+@router.post("/processos/{processo_id}/excluir")
+def processo_excluir(
+    request: Request,
+    processo_id: int,
+    csrf_token: str = Form(...),
+):
+    usuario = exigir_papeis(request, ("ADMIN",))
+    validar_csrf(usuario, csrf_token)
+    try:
+        nup = excluir_processo(
+            get_db(request),
+            get_settings(request),
+            processo_id,
+            int(usuario["id"]),
+            apenas_triagem_nova=False,
+        )
+        return redirect_com_flash("/painel", "sucesso", f"Processo {nup} excluído definitivamente do sistema.")
+    except ValueError as exc:
+        return redirect_com_flash("/painel", "erro", str(exc))

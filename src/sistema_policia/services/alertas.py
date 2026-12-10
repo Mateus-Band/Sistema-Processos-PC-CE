@@ -122,8 +122,8 @@ def avaliar_alertas_ativos_usuario(
                     else "Processo URGENTE sem prazo definido — atenção imediata"
                 )
         elif eh_adm_mon:
-            # ADM recebe alerta apenas quando bem próximo (<= 1d) ou atrasado, ou URGENTE parado > 24h
-            if diff_days is not None and diff_days <= 1:
+            # ADM recebe alerta apenas quando vence hoje (== 0) ou já está atrasado (< 0), ou URGENTE parado > 24h
+            if diff_days is not None and diff_days <= 0:
                 nivel = "CRITICO"
                 msg = _descrever_prazo_alerta(diff_days, prazo_str)
             elif prioridade == "URGENTE" and diff_days is None and str(p["criado_em"] or "") <= limite_24h_iso:
@@ -203,7 +203,7 @@ def avaliar_alertas_ativos_usuario(
                 nivel = "CRITICO"
             elif diff_days == 2:
                 nivel = "AVISO"
-        elif eh_adm_mon and diff_days <= 1:
+        elif eh_adm_mon and diff_days <= 0:
             nivel = "CRITICO"
 
         if not nivel:

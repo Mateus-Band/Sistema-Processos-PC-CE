@@ -13,6 +13,7 @@ from sistema_policia.services.processos import (
     confirmar_atualizacao_pendente,
     contar_distribuidos_hoje,
     distribuir_ou_reatribuir_processo,
+    excluir_processo,
     listar_atualizacoes_pendentes,
     listar_carga_analistas,
     obter_processo_detalhe,
@@ -381,6 +382,27 @@ def triagem_distribuir(
         "sucesso",
         f"Processo {proc.get('nup', '')} distribuído para {proc.get('responsavel_nome', '')}.",
     )
+
+
+@router.post("/triagem/processos/{processo_id}/descartar")
+def triagem_descartar_processo(
+    request: Request,
+    processo_id: int,
+    csrf_token: str = Form(...),
+):
+    usuario = exigir_usuario(request)
+    validar_csrf(usuario, csrf_token)
+    try:
+        nup = excluir_processo(
+            get_db(request),
+            get_settings(request),
+            processo_id,
+            int(usuario["id"]),
+            apenas_triagem_nova=True,
+        )
+        return redirect_com_flash("/triagem", "sucesso", f"PDF {nup} cancelado e removido da fila.")
+    except ValueError as exc:
+        return redirect_com_flash(f"/triagem?processo_id={processo_id}", "erro", str(exc))
 
 
 @router.post("/api/triagem/preview")

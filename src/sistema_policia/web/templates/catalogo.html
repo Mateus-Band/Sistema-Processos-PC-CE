@@ -92,11 +92,19 @@
     </div>
     <div>
       <label for="dt_ini">De (entrada)</label>
-      <input type="date" id="dt_ini" name="data_inicio" value="{{ data_inicio }}">
+      <div class="date-br-wrap">
+        <input type="text" class="input-data-br" id="dt_ini" name="data_inicio" value="{{ data_inicio|data_input_br }}" placeholder="dd/mm/aaaa" maxlength="10" inputmode="numeric" autocomplete="off">
+        <button type="button" class="btn btn-secondary btn-sm btn-date-picker" data-date-for="dt_ini" title="Escolher no calendário">Cal.</button>
+        <input type="date" class="date-native-hidden" data-date-sync="dt_ini" value="{{ data_inicio }}" tabindex="-1" aria-hidden="true">
+      </div>
     </div>
     <div>
       <label for="dt_fim">Até (entrada)</label>
-      <input type="date" id="dt_fim" name="data_fim" value="{{ data_fim }}">
+      <div class="date-br-wrap">
+        <input type="text" class="input-data-br" id="dt_fim" name="data_fim" value="{{ data_fim|data_input_br }}" placeholder="dd/mm/aaaa" maxlength="10" inputmode="numeric" autocomplete="off">
+        <button type="button" class="btn btn-secondary btn-sm btn-date-picker" data-date-for="dt_fim" title="Escolher no calendário">Cal.</button>
+        <input type="date" class="date-native-hidden" data-date-sync="dt_fim" value="{{ data_fim }}" tabindex="-1" aria-hidden="true">
+      </div>
     </div>
 
     <div class="btn-row" style="align-items:center;">
