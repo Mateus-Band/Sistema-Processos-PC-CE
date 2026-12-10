@@ -9,6 +9,10 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit" class="btn btn-secondary">Marcar todas como lidas</button>
     </form>
+    <form method="post" action="/notificacoes/limpar-lidas">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-secondary">Limpar lidas</button>
+    </form>
   </div>
 </div>
 

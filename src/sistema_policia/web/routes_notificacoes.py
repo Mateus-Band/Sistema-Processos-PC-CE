@@ -11,6 +11,8 @@ from sistema_policia.services.alertas import (
     registrar_soneca_alerta,
 )
 from sistema_policia.services.notificacoes import (
+    limpar_notificacoes_lidas_antigas,
+    limpar_notificacoes_lidas_usuario,
     listar_notificacoes,
     marcar_lida,
     marcar_todas_lidas,
@@ -32,6 +34,7 @@ router = APIRouter()
 def notificacoes_page(request: Request):
     usuario = exigir_usuario(request)
     conn = get_db(request)
+    limpar_notificacoes_lidas_antigas(conn)
     notifs = listar_notificacoes(conn, int(usuario["id"]), limite=100)
     alertas_ativos = avaliar_alertas_ativos_usuario(conn, usuario)
     return render(
@@ -120,6 +123,19 @@ def notificacoes_ler_todas(request: Request, csrf_token: str = Form(...)):
     validar_csrf(usuario, csrf_token)
     marcar_todas_lidas(get_db(request), int(usuario["id"]))
     return redirect_com_flash("/notificacoes", "sucesso", "Todas as notificações foram marcadas como lidas.")
+
+
+@router.post("/notificacoes/limpar-lidas")
+def notificacoes_limpar_lidas(request: Request, csrf_token: str = Form(...)):
+    usuario = exigir_usuario(request)
+    validar_csrf(usuario, csrf_token)
+    qtd = limpar_notificacoes_lidas_usuario(get_db(request), int(usuario["id"]))
+    msg = (
+        f"{qtd} notificação(ões) lida(s) removida(s)."
+        if qtd > 0
+        else "Nenhuma notificação lida para limpar."
+    )
+    return redirect_com_flash("/notificacoes", "sucesso", msg)
 
 
 @router.get("/api/notificacoes/stream")

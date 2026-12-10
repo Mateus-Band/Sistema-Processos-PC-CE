@@ -6,7 +6,11 @@ from datetime import date, datetime, time, timedelta
 
 from sistema_policia.config import Settings
 from sistema_policia.db import TZ_FORTALEZA, agora_local, sync_processo_fts
-from sistema_policia.services.notificacoes import NotificationBroker, criar_notificacao
+from sistema_policia.services.notificacoes import (
+    NotificationBroker,
+    criar_notificacao,
+    limpar_notificacoes_lidas_antigas,
+)
 
 ORIGENS_ALERTA = ("PROCESSO", "DESPACHO")
 OPCOES_SONECA = {
@@ -343,10 +347,10 @@ def registrar_soneca_alerta(
     conn.execute(
         """
         UPDATE notificacoes
-        SET lida = 1
+        SET lida = 1, lida_em = ?
         WHERE usuario_id = ? AND processo_id = ? AND tipo IN ('ALERTA_PRAZO', 'ALERTA_DESPACHO') AND lida = 0
         """,
-        (uid, processo_id),
+        (agora_str, uid, processo_id),
     )
 
     sync_processo_fts(conn, processo_id)
@@ -431,7 +435,12 @@ def verificar_e_disparar_alertas(
             )
             disparos += 1
 
-    if disparos > 0:
+    limpas = limpar_notificacoes_lidas_antigas(
+        conn,
+        hoje=agora_dt.date().isoformat(),
+        commit=False,
+    )
+    if disparos > 0 or limpas > 0:
         conn.commit()
     return disparos
 

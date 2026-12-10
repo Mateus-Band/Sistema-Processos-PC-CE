@@ -151,6 +151,7 @@ CREATE TABLE IF NOT EXISTS notificacoes (
     nivel TEXT NOT NULL DEFAULT 'INFO',
     requer_acao INTEGER NOT NULL DEFAULT 0,
     lida INTEGER NOT NULL DEFAULT 0,
+    lida_em TEXT,
     criado_em TEXT NOT NULL
 );
 
@@ -415,6 +416,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE notificacoes ADD COLUMN nivel TEXT NOT NULL DEFAULT 'INFO'")
     if "requer_acao" not in cols_notif:
         conn.execute("ALTER TABLE notificacoes ADD COLUMN requer_acao INTEGER NOT NULL DEFAULT 0")
+    if "lida_em" not in cols_notif:
+        conn.execute("ALTER TABLE notificacoes ADD COLUMN lida_em TEXT")
 
     _garantir_etiquetas_padrao(conn)
     _garantir_setores_padrao(conn)

@@ -8,7 +8,7 @@ import threading
 from email.message import EmailMessage
 
 from sistema_policia.config import Settings
-from sistema_policia.db import agora_iso
+from sistema_policia.db import agora_iso, hoje_iso
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +102,7 @@ def listar_notificacoes(
     limite: int = 50,
 ) -> list[dict]:
     sql = """
-        SELECT n.id, n.usuario_id, n.processo_id, n.tipo, n.titulo, n.mensagem, n.nivel, n.requer_acao, n.lida, n.criado_em,
+        SELECT n.id, n.usuario_id, n.processo_id, n.tipo, n.titulo, n.mensagem, n.nivel, n.requer_acao, n.lida, n.lida_em, n.criado_em,
                p.nup AS processo_nup, p.prioridade AS processo_prioridade
         FROM notificacoes n
         LEFT JOIN processos p ON p.id = n.processo_id
@@ -118,15 +118,63 @@ def listar_notificacoes(
 
 def marcar_lida(conn: sqlite3.Connection, usuario_id: int, notificacao_id: int) -> None:
     conn.execute(
-        "UPDATE notificacoes SET lida = 1 WHERE id = ? AND usuario_id = ?",
-        (notificacao_id, usuario_id),
+        """
+        UPDATE notificacoes
+        SET lida = 1, lida_em = COALESCE(NULLIF(lida_em, ''), ?)
+        WHERE id = ? AND usuario_id = ?
+        """,
+        (agora_iso(), notificacao_id, usuario_id),
     )
     conn.commit()
 
 
 def marcar_todas_lidas(conn: sqlite3.Connection, usuario_id: int) -> None:
-    conn.execute("UPDATE notificacoes SET lida = 1 WHERE usuario_id = ? AND lida = 0", (usuario_id,))
+    conn.execute(
+        """
+        UPDATE notificacoes
+        SET lida = 1, lida_em = ?
+        WHERE usuario_id = ? AND lida = 0
+        """,
+        (agora_iso(), usuario_id),
+    )
     conn.commit()
+
+
+def limpar_notificacoes_lidas_antigas(
+    conn: sqlite3.Connection,
+    *,
+    hoje: str | None = None,
+    commit: bool = True,
+) -> int:
+    """Remove notificações já lidas cuja leitura (ou criação legada) ocorreu em dia anterior."""
+    data_hoje = hoje or hoje_iso()
+    cur = conn.execute(
+        """
+        DELETE FROM notificacoes
+        WHERE lida = 1
+          AND substr(COALESCE(NULLIF(lida_em, ''), criado_em), 1, 10) < ?
+        """,
+        (data_hoje,),
+    )
+    removidas = int(cur.rowcount or 0)
+    if commit and removidas > 0:
+        conn.commit()
+    return removidas
+
+
+def limpar_notificacoes_lidas_usuario(
+    conn: sqlite3.Connection,
+    usuario_id: int,
+) -> int:
+    """Remove manualmente todas as notificações já lidas de um usuário."""
+    cur = conn.execute(
+        "DELETE FROM notificacoes WHERE usuario_id = ? AND lida = 1",
+        (usuario_id,),
+    )
+    removidas = int(cur.rowcount or 0)
+    if removidas > 0:
+        conn.commit()
+    return removidas
 
 
 def criar_notificacao(
