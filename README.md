@@ -87,3 +87,7 @@ uv run sistema-policia backup
 ```bash
 uv run pytest -v
 ```
+
+## Licença
+Copyright © 2026 Mateus Bandeira. Todos os direitos reservados.
+Disponível apenas para visualização. Se deseja modificar ou utilizar de alguma forma, entrar em contato com o dono do repositório.
