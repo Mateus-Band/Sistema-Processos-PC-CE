@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -9,16 +11,20 @@ from fastapi.staticfiles import StaticFiles
 from sistema_policia.config import Settings
 from sistema_policia.db import connect_db, init_db
 from sistema_policia.security import garantir_admin_inicial
+from sistema_policia.services.alertas import verificar_e_disparar_alertas
 from sistema_policia.services.notificacoes import NotificationBroker
 from sistema_policia.web import (
     routes_admin,
     routes_auth,
     routes_dashboard,
+    routes_despachos,
     routes_notificacoes,
     routes_processos,
     routes_triagem,
 )
 from sistema_policia.web.deps import STATIC_DIR, obter_usuario_atual
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -33,9 +39,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.settings = cfg
         app.state.db = conn
         app.state.broker = NotificationBroker()
+
+        async def _worker_alertas() -> None:
+            while True:
+                try:
+                    await asyncio.sleep(cfg.alert_check_interval_seconds)
+                    bg_conn = connect_db(cfg.db_path)
+                    try:
+                        verificar_e_disparar_alertas(bg_conn, cfg, app.state.broker)
+                    finally:
+                        bg_conn.close()
+                except asyncio.CancelledError:
+                    break
+                except Exception:
+                    logger.warning("Falha ao verificar alertas de prazo", exc_info=True)
+
+        alert_task = None
+        if cfg.alert_check_interval_seconds > 0:
+            alert_task = asyncio.create_task(_worker_alertas())
+
         try:
             yield
         finally:
+            if alert_task is not None:
+                alert_task.cancel()
+                try:
+                    await alert_task
+                except asyncio.CancelledError:
+                    pass
             conn.close()
 
     app = FastAPI(
@@ -74,6 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_auth.router)
     app.include_router(routes_dashboard.router)
     app.include_router(routes_triagem.router)
+    app.include_router(routes_despachos.router)
     app.include_router(routes_processos.router)
     app.include_router(routes_notificacoes.router)
     app.include_router(routes_admin.router)

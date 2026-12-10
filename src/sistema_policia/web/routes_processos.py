@@ -3,20 +3,23 @@ from __future__ import annotations
 from fastapi import APIRouter, Form, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 
+from sistema_policia.services.despachos import listar_setores
 from sistema_policia.services.etiquetas import listar_etiquetas
 from sistema_policia.services.processos import (
     STATUS_LABELS,
     atualizar_andamento_analista,
     buscar_processos,
+    desvincular_processos_relacionados,
     distribuir_ou_reatribuir_processo,
     listar_carga_analistas,
     obter_arquivo_processo,
     obter_processo_detalhe,
     usuario_pode_acessar_processo,
+    vincular_por_nup,
+    vincular_processos_relacionados,
 )
 from sistema_policia.web.deps import (
     _formatar_data_br,
-    exigir_papeis,
     exigir_usuario,
     get_broker,
     get_db,
@@ -40,12 +43,9 @@ def minha_fila_page(
 
     kwargs: dict = {
         "q": q,
-        "responsavel_id": int(usuario["id"]) if usuario["papel"] == "ANALISTA" else None,
+        "responsavel_id": int(usuario["id"]),
         "limite": 150,
     }
-    if usuario["papel"] != "ANALISTA":
-        # Admin/Triador também podem usar se acessarem diretamente
-        kwargs["responsavel_id"] = None
 
     if filtro == "urgentes":
         kwargs["apenas_abertos"] = True
@@ -110,7 +110,7 @@ def catalogo_page(
         apenas_retornos=(retornos == "1"),
         limite=200,
     )
-    carga = listar_carga_analistas(conn) if usuario["papel"] in ("ADMIN", "TRIADOR") else []
+    carga = listar_carga_analistas(conn)
     etiquetas_ativas = listar_etiquetas(conn, apenas_ativas=True)
     return render(
         request,
@@ -193,10 +193,9 @@ def processo_detalhe_page(
     if arquivo_ativo_id is None and proc["arquivos"]:
         arquivo_ativo_id = int(proc["arquivos"][0]["id"])
 
-    carga = listar_carga_analistas(conn) if usuario["papel"] in ("ADMIN", "TRIADOR") else []
-    etiquetas_ativas = (
-        listar_etiquetas(conn, apenas_ativas=True) if usuario["papel"] in ("ADMIN", "TRIADOR") else []
-    )
+    carga = listar_carga_analistas(conn)
+    etiquetas_ativas = listar_etiquetas(conn, apenas_ativas=True)
+    setores_ativos = listar_setores(conn, apenas_ativos=True)
     etiqueta_ids_proc = {int(e["id"]) for e in proc.get("etiquetas", [])}
     return render(
         request,
@@ -206,6 +205,7 @@ def processo_detalhe_page(
             "arquivo_ativo_id": arquivo_ativo_id,
             "carga": carga,
             "etiquetas_ativas": etiquetas_ativas,
+            "setores_ativos": setores_ativos,
             "etiqueta_ids_proc": etiqueta_ids_proc,
         },
     )
@@ -251,7 +251,7 @@ def processo_reatribuir(
     categoria_interna: str = Form(default=""),
     observacao: str = Form(default=""),
 ):
-    usuario = exigir_papeis(request, ("ADMIN", "TRIADOR"))
+    usuario = exigir_usuario(request)
     validar_csrf(usuario, csrf_token)
     try:
         proc = distribuir_ou_reatribuir_processo(
@@ -304,3 +304,37 @@ def processo_pdf_stream(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.post("/processos/{processo_id}/relacionar")
+def processo_relacionar(
+    request: Request,
+    processo_id: int,
+    csrf_token: str = Form(...),
+    nup_alvo: str = Form(default=""),
+    alvo_id: int | None = Form(default=None),
+):
+    usuario = exigir_usuario(request)
+    validar_csrf(usuario, csrf_token)
+    conn = get_db(request)
+    try:
+        if alvo_id is not None:
+            vincular_processos_relacionados(conn, processo_id, alvo_id, int(usuario["id"]))
+        else:
+            vincular_por_nup(conn, processo_id, nup_alvo, int(usuario["id"]))
+        return redirect_com_flash(f"/processos/{processo_id}", "sucesso", "Processo vinculado como relacionado.")
+    except ValueError as exc:
+        return redirect_com_flash(f"/processos/{processo_id}", "erro", str(exc))
+
+
+@router.post("/processos/{processo_id}/relacionar/{alvo_id}/remover")
+def processo_desrelacionar(
+    request: Request,
+    processo_id: int,
+    alvo_id: int,
+    csrf_token: str = Form(...),
+):
+    usuario = exigir_usuario(request)
+    validar_csrf(usuario, csrf_token)
+    desvincular_processos_relacionados(get_db(request), processo_id, alvo_id, int(usuario["id"]))
+    return redirect_com_flash(f"/processos/{processo_id}", "sucesso", "Vínculo entre processos removido.")

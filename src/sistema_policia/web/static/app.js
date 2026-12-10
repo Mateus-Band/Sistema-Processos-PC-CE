@@ -1,6 +1,9 @@
 (function () {
   "use strict";
 
+  var CSRF_GLOBAL = (document.body && document.body.getAttribute("data-csrf")) || "";
+  var alertaController = null;
+
   // 1. Conexão SSE para notificações em tempo real na LAN
   function iniciarSSE() {
     var bellCount = document.getElementById("notif-badge");
@@ -8,16 +11,34 @@
       return;
     }
     var es = new EventSource("/api/notificacoes/stream");
+
+    function atualizarBadge(payload) {
+      if (typeof payload.nao_lidas === "number") {
+        bellCount.textContent = String(payload.nao_lidas);
+        if (payload.nao_lidas > 0) {
+          bellCount.classList.remove("zero");
+        }
+      }
+    }
+
     es.addEventListener("notificacao", function (evt) {
       try {
         var payload = JSON.parse(evt.data);
-        if (typeof payload.nao_lidas === "number") {
-          bellCount.textContent = String(payload.nao_lidas);
-          if (payload.nao_lidas > 0) {
-            bellCount.classList.remove("zero");
-          }
-        }
+        atualizarBadge(payload);
         mostrarToast(payload);
+      } catch (_err) {
+        // Ignora evento malformado
+      }
+    });
+
+    es.addEventListener("alerta_prazo", function (evt) {
+      try {
+        var payload = JSON.parse(evt.data);
+        atualizarBadge(payload);
+        mostrarToast(payload);
+        if (alertaController) {
+          alertaController.recarregar(true, true);
+        }
       } catch (_err) {
         // Ignora evento malformado
       }
@@ -145,6 +166,10 @@
 
     var lastBlobUrl = null;
     var ultimoTrecho = "";
+    var ultimoAssunto = "";
+    var ultimoInteressado = "";
+    var ultimoNup = "";
+    var unitSemTimer = null;
     var confirmarInput = document.getElementById("unit_confirmar_atualizacao");
     var btnSubmitUnit = document.getElementById("btn-unitario-submit");
     var formUnit = document.getElementById("form-unitario");
@@ -154,6 +179,8 @@
     var btnSim = document.getElementById("btn-unitario-sim");
     var btnCancelar = document.getElementById("btn-unitario-cancelar");
     var btnDevolver = document.getElementById("btn-unitario-devolver");
+    var unitSemBox = document.getElementById("unit-semelhantes-box");
+    var unitRelInputs = document.getElementById("unit-relacionados-inputs");
 
     var btnTrechoUnit = document.getElementById("btn-usar-trecho-unit");
     var resumoUnit = document.getElementById("unit_resumo");
@@ -162,7 +189,29 @@
         if (ultimoTrecho) {
           resumoUnit.value = ultimoTrecho;
           resumoUnit.focus();
+          resumoUnit.dispatchEvent(new Event("input"));
         }
+      });
+    }
+
+    if (resumoUnit && unitSemBox) {
+      resumoUnit.addEventListener("input", function () {
+        clearTimeout(unitSemTimer);
+        var txt = resumoUnit.value.trim();
+        if (txt.length < 3 && !ultimoAssunto && !ultimoInteressado) {
+          return;
+        }
+        unitSemTimer = setTimeout(function () {
+          buscarERenderizarSemelhantes({
+            q: txt,
+            assunto: ultimoAssunto,
+            interessado: ultimoInteressado,
+            excluirNup: ultimoNup,
+            boxEl: unitSemBox,
+            selectTargetId: "responsavel_id_upload",
+            inputsTargetId: "unit-relacionados-inputs"
+          });
+        }, 280);
       });
     }
 
@@ -171,8 +220,16 @@
         URL.revokeObjectURL(lastBlobUrl);
         lastBlobUrl = null;
       }
+      ultimoAssunto = "";
+      ultimoInteressado = "";
+      ultimoNup = "";
       if (formUnit) formUnit.reset();
       if (confirmarInput) confirmarInput.value = "0";
+      if (unitRelInputs) unitRelInputs.innerHTML = "";
+      if (unitSemBox) {
+        unitSemBox.innerHTML = "";
+        unitSemBox.style.display = "none";
+      }
       if (frameEl) {
         frameEl.src = "";
         frameEl.style.display = "none";
@@ -239,8 +296,19 @@
         }
 
         ultimoTrecho = data.trecho_sugerido || "";
+        ultimoAssunto = data.assunto || "";
+        ultimoInteressado = data.interessado || "";
+        ultimoNup = data.nup || "";
         if (btnTrechoUnit) {
           btnTrechoUnit.style.display = ultimoTrecho ? "inline-flex" : "none";
+        }
+        if (unitSemBox) {
+          renderizarSemelhantes({
+            itens: data.semelhantes || [],
+            boxEl: unitSemBox,
+            selectTargetId: "responsavel_id_upload",
+            inputsTargetId: "unit-relacionados-inputs"
+          });
         }
 
         if (data.ja_catalogado && retornoBox) {
@@ -396,6 +464,207 @@
         inputPrazo.value = yyyy + "-" + mm + "-" + dd;
       });
     });
+
+    // Vincula botões de processos semelhantes já renderizados na distribuição em lote
+    var distSemBox = document.getElementById("dist-semelhantes-box");
+    var resumoDistEl = document.getElementById("resumo_dist");
+    if (distSemBox) {
+      ligarAcoesSemelhantes(distSemBox);
+      if (resumoDistEl) {
+        var distTimer = null;
+        resumoDistEl.addEventListener("input", function () {
+          clearTimeout(distTimer);
+          distTimer = setTimeout(function () {
+            buscarERenderizarSemelhantes({
+              q: resumoDistEl.value.trim(),
+              assunto: distSemBox.getAttribute("data-assunto") || "",
+              interessado: distSemBox.getAttribute("data-interessado") || "",
+              excluirId: distSemBox.getAttribute("data-excluir-id") || "",
+              excluirNup: distSemBox.getAttribute("data-excluir-nup") || "",
+              boxEl: distSemBox,
+              selectTargetId: "responsavel_id_dist",
+              inputsTargetId: "dist-relacionados-inputs"
+            });
+          }, 280);
+        });
+      }
+    }
+  }
+
+  function obterSetRelacionados(inputsTargetId) {
+    var wrap = document.getElementById(inputsTargetId);
+    var ids = new Set();
+    if (!wrap) return ids;
+    wrap.querySelectorAll('input[name="relacionado_ids"]').forEach(function (inp) {
+      if (inp.value) ids.add(String(inp.value));
+    });
+    return ids;
+  }
+
+  function sincronizarInputsRelacionados(inputsTargetId, setIds) {
+    var wrap = document.getElementById(inputsTargetId);
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    setIds.forEach(function (idVal) {
+      var inp = document.createElement("input");
+      inp.type = "hidden";
+      inp.name = "relacionado_ids";
+      inp.value = String(idVal);
+      wrap.appendChild(inp);
+    });
+  }
+
+  function ligarAcoesSemelhantes(container) {
+    container.querySelectorAll(".btn-sem-resp").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var respId = btn.getAttribute("data-resp-id");
+        var selId = btn.getAttribute("data-select-target");
+        var sel = selId ? document.getElementById(selId) : null;
+        if (sel && respId) {
+          sel.value = String(respId);
+          sel.dispatchEvent(new Event("change"));
+        }
+      });
+    });
+
+    container.querySelectorAll(".btn-sem-vincular").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var semId = String(btn.getAttribute("data-sem-id") || "");
+        var inputsId = btn.getAttribute("data-inputs-target") || "";
+        if (!semId || !inputsId) return;
+        var selecionados = obterSetRelacionados(inputsId);
+        var card = btn.closest(".similar-item");
+        if (selecionados.has(semId)) {
+          selecionados.delete(semId);
+          btn.textContent = "Vincular como relacionado";
+          if (card) card.classList.remove("vinculado");
+        } else {
+          selecionados.add(semId);
+          btn.textContent = "Vinculado";
+          if (card) card.classList.add("vinculado");
+        }
+        sincronizarInputsRelacionados(inputsId, selecionados);
+      });
+    });
+  }
+
+  function renderizarSemelhantes(opts) {
+    var boxEl = opts.boxEl;
+    var itens = opts.itens || [];
+    var selectTargetId = opts.selectTargetId;
+    var inputsTargetId = opts.inputsTargetId;
+    if (!boxEl) return;
+
+    boxEl.innerHTML = "";
+    if (!itens.length) {
+      boxEl.style.display = "none";
+      return;
+    }
+
+    var selecionados = obterSetRelacionados(inputsTargetId);
+    boxEl.style.display = "block";
+
+    var titulo = document.createElement("h4");
+    titulo.textContent = "Processos Semelhantes já Catalogados (" + itens.length + ")";
+    boxEl.appendChild(titulo);
+
+    var lista = document.createElement("div");
+    lista.className = "similar-list";
+
+    itens.forEach(function (sem) {
+      var semIdStr = String(sem.id);
+      var vinculado = selecionados.has(semIdStr);
+
+      var card = document.createElement("div");
+      card.className = "similar-item" + (vinculado ? " vinculado" : "");
+      card.setAttribute("data-sem-id", semIdStr);
+
+      var top = document.createElement("div");
+      top.className = "page-header";
+      top.style.marginBottom = "4px";
+
+      var left = document.createElement("div");
+      var link = document.createElement("a");
+      link.href = "/processos/" + sem.id;
+      link.target = "_blank";
+      link.className = "nup-code";
+      link.textContent = sem.nup;
+      left.appendChild(link);
+
+      var badgeSt = document.createElement("span");
+      badgeSt.className = "badge badge-info";
+      badgeSt.style.marginLeft = "6px";
+      badgeSt.textContent = sem.status_label || sem.status;
+      left.appendChild(badgeSt);
+      top.appendChild(left);
+
+      var acoes = document.createElement("div");
+      acoes.className = "btn-row";
+
+      if (sem.responsavel_id) {
+        var btnResp = document.createElement("button");
+        btnResp.type = "button";
+        btnResp.className = "btn btn-secondary btn-sm btn-sem-resp";
+        btnResp.setAttribute("data-resp-id", String(sem.responsavel_id));
+        btnResp.setAttribute("data-select-target", selectTargetId);
+        btnResp.textContent = "Usar mesmo responsável";
+        acoes.appendChild(btnResp);
+      }
+
+      var btnVinc = document.createElement("button");
+      btnVinc.type = "button";
+      btnVinc.className = "btn btn-secondary btn-sm btn-sem-vincular";
+      btnVinc.setAttribute("data-sem-id", semIdStr);
+      btnVinc.setAttribute("data-inputs-target", inputsTargetId);
+      btnVinc.textContent = vinculado ? "Vinculado" : "Vincular como relacionado";
+      acoes.appendChild(btnVinc);
+
+      top.appendChild(acoes);
+      card.appendChild(top);
+
+      var desc = document.createElement("div");
+      desc.className = "text-sm";
+      var strong = document.createElement("strong");
+      strong.textContent = sem.titulo || sem.assunto || "";
+      desc.appendChild(strong);
+      card.appendChild(desc);
+
+      var meta = document.createElement("div");
+      meta.className = "muted text-sm";
+      var textoMeta = "Resp.: " + (sem.responsavel_nome || "Aguardando distribuição");
+      if (sem.termos_comuns && sem.termos_comuns.length) {
+        textoMeta += " • Termos: " + sem.termos_comuns.join(", ");
+      }
+      meta.textContent = textoMeta;
+      card.appendChild(meta);
+
+      lista.appendChild(card);
+    });
+
+    boxEl.appendChild(lista);
+    ligarAcoesSemelhantes(boxEl);
+  }
+
+  async function buscarERenderizarSemelhantes(opts) {
+    try {
+      var params = new URLSearchParams();
+      if (opts.q) params.set("q", opts.q);
+      if (opts.assunto) params.set("assunto", opts.assunto);
+      if (opts.interessado) params.set("interessado", opts.interessado);
+      if (opts.excluirId) params.set("excluir_id", opts.excluirId);
+      if (opts.excluirNup) params.set("excluir_nup", opts.excluirNup);
+      var resp = await fetch("/api/triagem/semelhantes?" + params.toString());
+      if (!resp.ok) return;
+      var data = await resp.json();
+      renderizarSemelhantes({
+        itens: data.semelhantes || [],
+        boxEl: opts.boxEl,
+        selectTargetId: opts.selectTargetId,
+        inputsTargetId: opts.inputsTargetId
+      });
+    } catch (_err) {
+      // Ignora erro transitório
+    }
   }
 
   // 7. Botão Copiar NUP (com fallback compatível com HTTP em LAN)
@@ -606,6 +875,239 @@
     }
   }
 
+  // 10. Modal de Despacho para Outro Setor
+  function iniciarModalDespacho() {
+    var modal = document.getElementById("modal-despachar");
+    var btnAbrir = document.getElementById("btn-abrir-despachar");
+    var btnFechar = document.getElementById("btn-fechar-despachar");
+    var btnCancelar = document.getElementById("btn-cancelar-despachar");
+    if (!modal || !btnAbrir) return;
+
+    function abrir() {
+      modal.style.display = "flex";
+      var sel = document.getElementById("despacho_setor_id");
+      if (sel) sel.focus();
+    }
+
+    function fechar() {
+      modal.style.display = "none";
+    }
+
+    btnAbrir.addEventListener("click", abrir);
+    if (btnFechar) btnFechar.addEventListener("click", fechar);
+    if (btnCancelar) btnCancelar.addEventListener("click", fechar);
+    modal.addEventListener("click", function (e) {
+      if (e.target === modal) fechar();
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && modal.style.display !== "none") {
+        fechar();
+      }
+    });
+  }
+
+  // 11. Motor de Alertas Alarmantes (Web Audio local + popup + soneca com comentário)
+  function tocarSomAlerta(nivel) {
+    try {
+      var AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      var ctx = new AudioCtx();
+      if (ctx.state === "suspended" && ctx.resume) {
+        ctx.resume().catch(function () {});
+      }
+      var freqs = nivel === "CRITICO" ? [880, 1046, 880] : [660, 784];
+      var inicio = ctx.currentTime;
+      freqs.forEach(function (freq, idx) {
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, inicio + idx * 0.22);
+        gain.gain.setValueAtTime(0.001, inicio + idx * 0.22);
+        gain.gain.exponentialRampToValueAtTime(0.18, inicio + idx * 0.22 + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, inicio + idx * 0.22 + 0.18);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(inicio + idx * 0.22);
+        osc.stop(inicio + idx * 0.22 + 0.19);
+      });
+      setTimeout(function () {
+        if (ctx.close) ctx.close().catch(function () {});
+      }, 1500);
+    } catch (_err) {
+      // Silencioso caso navegador bloqueie áudio automático antes de interação
+    }
+  }
+
+  function iniciarAlertasPrazo() {
+    var modal = document.getElementById("alerta-prazo-modal");
+    if (!modal) return;
+
+    var headerEl = document.getElementById("alerta-modal-header");
+    var sevEl = document.getElementById("alerta-modal-sev");
+    var contEl = document.getElementById("alerta-modal-cont");
+    var tituloEl = document.getElementById("alerta-modal-titulo");
+    var msgEl = document.getElementById("alerta-modal-msg");
+    var resumoEl = document.getElementById("alerta-modal-resumo");
+    var metaEl = document.getElementById("alerta-modal-meta");
+    var linkEl = document.getElementById("alerta-modal-link");
+    var comentEl = document.getElementById("alerta-comentario-input");
+    var erroEl = document.getElementById("alerta-soneca-erro");
+    var btnSom = document.getElementById("btn-alerta-som");
+    var btnMin = document.getElementById("btn-alerta-minimizar");
+
+    var fila = [];
+    var indiceAtual = 0;
+
+    function limparErro() {
+      if (erroEl) {
+        erroEl.textContent = "";
+        erroEl.style.display = "none";
+      }
+    }
+
+    function mostrarErro(txt) {
+      if (erroEl) {
+        erroEl.textContent = txt;
+        erroEl.style.display = "block";
+      }
+    }
+
+    function exibirModalAtual(tocarAudio) {
+      if (!fila.length) {
+        modal.style.display = "none";
+        return;
+      }
+      if (indiceAtual >= fila.length) indiceAtual = 0;
+      var al = fila[indiceAtual];
+      if (headerEl) {
+        headerEl.className = "alerta-modal-header " + (al.nivel === "AVISO" ? "aviso" : "critico");
+      }
+      if (sevEl) {
+        sevEl.textContent = al.nivel === "CRITICO" ? "PRAZO CRÍTICO / URGENTE" : "ATENÇÃO AO PRAZO";
+        sevEl.className = "badge " + (al.nivel === "AVISO" ? "badge-alta" : "badge-urgente");
+      }
+      if (contEl) contEl.textContent = "Alerta " + (indiceAtual + 1) + " de " + fila.length;
+      if (tituloEl) tituloEl.textContent = al.titulo || ("Processo " + al.nup);
+      if (msgEl) msgEl.textContent = al.mensagem || "";
+      if (resumoEl) resumoEl.textContent = al.resumo || "";
+      if (metaEl) {
+        metaEl.textContent = "Responsável: " + (al.responsavel_nome || "—") +
+          (al.setor_nome ? " • Setor: " + al.setor_nome : "");
+      }
+      if (linkEl) linkEl.href = "/processos/" + al.processo_id;
+      if (comentEl) comentEl.value = "";
+      limparErro();
+
+      modal.style.display = "flex";
+      if (tocarAudio) {
+        tocarSomAlerta(al.nivel);
+      }
+    }
+
+    async function recarregar(forcarAbertura, tocarAudio) {
+      try {
+        var resp = await fetch("/api/alertas/ativos");
+        if (!resp.ok) return;
+        var data = await resp.json();
+        fila = data.alertas || [];
+        indiceAtual = 0;
+        if (!fila.length) {
+          modal.style.display = "none";
+          return;
+        }
+        var jaMinimizou = sessionStorage.getItem("pcce_alerta_min_" + (fila[0].chave || "")) === "1";
+        if (forcarAbertura || !jaMinimizou) {
+          exibirModalAtual(tocarAudio);
+        }
+      } catch (_err) {
+        // Ignora erro transitório
+      }
+    }
+
+    if (btnSom) {
+      btnSom.addEventListener("click", function () {
+        var al = fila[indiceAtual] || {};
+        tocarSomAlerta(al.nivel || "CRITICO");
+      });
+    }
+
+    if (btnMin) {
+      btnMin.addEventListener("click", function () {
+        var al = fila[indiceAtual];
+        if (al && al.chave) {
+          sessionStorage.setItem("pcce_alerta_min_" + al.chave, "1");
+        }
+        modal.style.display = "none";
+      });
+    }
+
+    modal.querySelectorAll(".btn-alerta-soneca").forEach(function (btn) {
+      btn.addEventListener("click", async function () {
+        var al = fila[indiceAtual];
+        if (!al) return;
+        var comentario = comentEl ? comentEl.value.trim() : "";
+        if (comentario.length < 5) {
+          mostrarErro("Escreva um comentário de atualização (mín. 5 caracteres) antes de adiar o alerta.");
+          if (comentEl) comentEl.focus();
+          return;
+        }
+        var opcao = btn.getAttribute("data-soneca") || "2h";
+        limparErro();
+        try {
+          var resp = await fetch("/api/alertas/soneca", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-CSRF-Token": CSRF_GLOBAL
+            },
+            body: JSON.stringify({
+              processo_id: al.processo_id,
+              origem: al.origem,
+              despacho_id: al.despacho_id,
+              opcao_soneca: opcao,
+              comentario: comentario
+            })
+          });
+          var data = await resp.json();
+          if (!resp.ok) {
+            mostrarErro(data.erro || "Não foi possível registrar a soneca.");
+            return;
+          }
+          fila.splice(indiceAtual, 1);
+          mostrarToast({
+            titulo: "Alerta adiado (" + (data.label || opcao) + ")",
+            mensagem: "Comentário registrado no histórico de " + al.nup + ".",
+            processo_id: al.processo_id
+          });
+          exibirModalAtual(false);
+        } catch (_err) {
+          mostrarErro("Falha de comunicação ao salvar o comentário.");
+        }
+      });
+    });
+
+    document.querySelectorAll(".btn-abrir-alerta-direto").forEach(function (btn) {
+      btn.addEventListener("click", async function () {
+        var idx = parseInt(btn.getAttribute("data-alerta-idx") || "0", 10);
+        await recarregar(true, false);
+        if (fila.length > 0) {
+          indiceAtual = isNaN(idx) || idx >= fila.length ? 0 : idx;
+          exibirModalAtual(true);
+        }
+      });
+    });
+
+    var btnTestarAlarme = document.getElementById("btn-testar-alarme");
+    if (btnTestarAlarme) {
+      btnTestarAlarme.addEventListener("click", function () {
+        tocarSomAlerta("CRITICO");
+      });
+    }
+
+    alertaController = { recarregar: recarregar };
+    recarregar(false, true);
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     iniciarSSE();
     iniciarAbas();
@@ -616,5 +1118,7 @@
     iniciarCopiarNup();
     iniciarBuscaRapida();
     iniciarAtalhosExtras();
+    iniciarModalDespacho();
+    iniciarAlertasPrazo();
   });
 })();

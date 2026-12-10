@@ -8,6 +8,7 @@ from sistema_policia.services.etiquetas import listar_etiquetas, obter_etiquetas
 from sistema_policia.services.processos import (
     STATUS_LABELS,
     buscar_processos,
+    buscar_processos_semelhantes,
     cancelar_atualizacao_pendente,
     confirmar_atualizacao_pendente,
     contar_distribuidos_hoje,
@@ -19,7 +20,8 @@ from sistema_policia.services.processos import (
     sugerir_analista_menor_carga,
 )
 from sistema_policia.web.deps import (
-    exigir_papeis,
+    _formatar_data_br,
+    exigir_usuario,
     get_broker,
     get_db,
     get_settings,
@@ -36,7 +38,7 @@ def triagem_page(
     request: Request,
     processo_id: int | None = Query(default=None),
 ):
-    usuario = exigir_papeis(request, ("ADMIN", "TRIADOR"))
+    usuario = exigir_usuario(request)
     conn = get_db(request)
 
     fila_triagem = buscar_processos(conn, usuario, status="AGUARDANDO_DISTRIBUICAO", limite=150)
@@ -55,6 +57,20 @@ def triagem_page(
     etiqueta_ids_selecionado = (
         {int(e["id"]) for e in selecionado.get("etiquetas", [])} if selecionado else set()
     )
+    semelhantes_selecionado = (
+        buscar_processos_semelhantes(
+            conn,
+            texto_busca=selecionado.get("resumo_gabinete") or "",
+            assunto=selecionado.get("assunto") or "",
+            interessado=selecionado.get("interessado") or "",
+            trecho=selecionado.get("trecho_sugerido") or "",
+            excluir_processo_id=int(selecionado["id"]),
+            excluir_nup=selecionado.get("nup") or "",
+            limite=5,
+        )
+        if selecionado
+        else []
+    )
 
     return render(
         request,
@@ -63,6 +79,7 @@ def triagem_page(
             "fila_triagem": fila_triagem,
             "atualizacoes_pendentes": atualizacoes_pendentes,
             "selecionado": selecionado,
+            "semelhantes_selecionado": semelhantes_selecionado,
             "carga": carga,
             "etiquetas": etiquetas,
             "etiqueta_ids_selecionado": etiqueta_ids_selecionado,
@@ -88,8 +105,9 @@ async def triagem_upload(
     prazo_manual: str = Form(default=""),
     observacao_manual: str = Form(default=""),
     responsavel_id: str = Form(default=""),
+    relacionado_ids: list[int] = Form(default=[]),
 ):
-    usuario = exigir_papeis(request, ("ADMIN", "TRIADOR"))
+    usuario = exigir_usuario(request)
     validar_csrf(usuario, csrf_token)
 
     lote: list[tuple[str, bytes]] = []
@@ -123,6 +141,7 @@ async def triagem_upload(
         "prazo": prazo_manual,
         "observacao": observacao_manual,
         "responsavel_id": responsavel_id if modo_norm == "unitario" else "",
+        "relacionado_ids": relacionado_ids if modo_norm == "unitario" else [],
     }
 
     try:
@@ -174,7 +193,7 @@ def triagem_confirmar_pendente(
     pendente_id: int,
     csrf_token: str = Form(...),
 ):
-    usuario = exigir_papeis(request, ("ADMIN", "TRIADOR"))
+    usuario = exigir_usuario(request)
     validar_csrf(usuario, csrf_token)
     try:
         res = confirmar_atualizacao_pendente(
@@ -206,7 +225,7 @@ def triagem_cancelar_pendente(
     pendente_id: int,
     csrf_token: str = Form(...),
 ):
-    usuario = exigir_papeis(request, ("ADMIN", "TRIADOR"))
+    usuario = exigir_usuario(request)
     validar_csrf(usuario, csrf_token)
     cancelar_atualizacao_pendente(get_db(request), get_settings(request), pendente_id)
     return redirect_com_flash(
@@ -233,8 +252,9 @@ def triagem_distribuir(
     prioridade: str = Form(default="NORMAL"),
     prazo: str = Form(default=""),
     observacao: str = Form(default=""),
+    relacionado_ids: list[int] = Form(default=[]),
 ):
-    usuario = exigir_papeis(request, ("ADMIN", "TRIADOR"))
+    usuario = exigir_usuario(request)
     validar_csrf(usuario, csrf_token)
     conn = get_db(request)
 
@@ -256,6 +276,7 @@ def triagem_distribuir(
             orgao_origem=orgao_origem,
             nivel_acesso=nivel_acesso,
             observacao=observacao,
+            relacionado_ids=relacionado_ids,
             broker=get_broker(request),
         )
     except ValueError as exc:
@@ -275,7 +296,7 @@ async def api_preview_pdf(
     request: Request,
     arquivo: UploadFile = File(...),
 ):
-    usuario = exigir_papeis(request, ("ADMIN", "TRIADOR"))
+    usuario = exigir_usuario(request)
     csrf_header = request.headers.get("x-csrf-token")
     validar_csrf(usuario, csrf_header)
 
@@ -342,6 +363,18 @@ async def api_preview_pdf(
                 "prazo_existente": row["prazo"] or "",
             }
 
+    semelhantes = buscar_processos_semelhantes(
+        conn,
+        texto_busca="",
+        assunto=extraido.assunto,
+        interessado=extraido.interessado,
+        trecho=extraido.trecho_sugerido,
+        excluir_nup=extraido.nup or "",
+        limite=5,
+    )
+    for it in semelhantes:
+        it["prazo_br"] = _formatar_data_br(it.get("prazo"))
+
     return JSONResponse(
         {
             "nup": extraido.nup or "",
@@ -355,14 +388,39 @@ async def api_preview_pdf(
             "trecho_sugerido": extraido.trecho_sugerido,
             "num_paginas": extraido.num_paginas,
             "usou_ocr": extraido.usou_ocr,
+            "semelhantes": semelhantes,
             **retorno_info,
         }
     )
 
 
+@router.get("/api/triagem/semelhantes")
+def api_triagem_semelhantes(
+    request: Request,
+    q: str = Query(default=""),
+    assunto: str = Query(default=""),
+    interessado: str = Query(default=""),
+    excluir_id: int | None = Query(default=None),
+    excluir_nup: str = Query(default=""),
+):
+    exigir_usuario(request)
+    itens = buscar_processos_semelhantes(
+        get_db(request),
+        texto_busca=q,
+        assunto=assunto,
+        interessado=interessado,
+        excluir_processo_id=excluir_id,
+        excluir_nup=excluir_nup,
+        limite=5,
+    )
+    for it in itens:
+        it["prazo_br"] = _formatar_data_br(it.get("prazo"))
+    return JSONResponse({"semelhantes": itens})
+
+
 @router.get("/api/triagem/sugerir")
 def api_sugerir_analista(request: Request):
-    exigir_papeis(request, ("ADMIN", "TRIADOR"))
+    exigir_usuario(request)
     carga = listar_carga_analistas(get_db(request))
     sugerido = sugerir_analista_menor_carga(carga)
     return JSONResponse({"sugerido_id": sugerido})

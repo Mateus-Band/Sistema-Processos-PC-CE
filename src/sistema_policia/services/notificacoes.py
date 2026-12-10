@@ -102,7 +102,7 @@ def listar_notificacoes(
     limite: int = 50,
 ) -> list[dict]:
     sql = """
-        SELECT n.id, n.usuario_id, n.processo_id, n.tipo, n.titulo, n.mensagem, n.lida, n.criado_em,
+        SELECT n.id, n.usuario_id, n.processo_id, n.tipo, n.titulo, n.mensagem, n.nivel, n.requer_acao, n.lida, n.criado_em,
                p.nup AS processo_nup, p.prioridade AS processo_prioridade
         FROM notificacoes n
         LEFT JOIN processos p ON p.id = n.processo_id
@@ -141,14 +141,17 @@ def criar_notificacao(
     broker: NotificationBroker | None = None,
     enviar_email: bool = False,
     prioridade: str = "NORMAL",
+    nivel: str = "INFO",
+    requer_acao: bool = False,
+    evento: str = "notificacao",
 ) -> int:
     agora = agora_iso()
     cur = conn.execute(
         """
-        INSERT INTO notificacoes (usuario_id, processo_id, tipo, titulo, mensagem, lida, criado_em)
-        VALUES (?, ?, ?, ?, ?, 0, ?)
+        INSERT INTO notificacoes (usuario_id, processo_id, tipo, titulo, mensagem, nivel, requer_acao, lida, criado_em)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
         """,
-        (usuario_id, processo_id, tipo, titulo, mensagem, agora),
+        (usuario_id, processo_id, tipo, titulo, mensagem, nivel, 1 if requer_acao else 0, agora),
     )
     notif_id = int(cur.lastrowid)
     nao_lidas = contar_nao_lidas(conn, usuario_id)
@@ -158,11 +161,14 @@ def criar_notificacao(
             usuario_id,
             {
                 "id": notif_id,
+                "evento": evento,
                 "processo_id": processo_id,
                 "tipo": tipo,
                 "titulo": titulo,
                 "mensagem": mensagem,
                 "prioridade": prioridade,
+                "nivel": nivel,
+                "requer_acao": bool(requer_acao),
                 "criado_em": agora,
                 "nao_lidas": nao_lidas,
             },

@@ -67,6 +67,7 @@ def settings_tmp(tmp_path: Path) -> Settings:
         data_dir=tmp_path / "data",
         admin_username="chefe",
         admin_initial_password="chefe_password_123",
+        alert_check_interval_seconds=0,
     )
 
 

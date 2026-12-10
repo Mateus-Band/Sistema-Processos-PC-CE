@@ -47,9 +47,10 @@ CREATE TABLE IF NOT EXISTS usuarios (
     nome_completo TEXT NOT NULL,
     email TEXT NOT NULL DEFAULT '',
     senha_hash TEXT NOT NULL,
-    papel TEXT NOT NULL CHECK (papel IN ('ADMIN', 'TRIADOR', 'ANALISTA')),
+    papel TEXT NOT NULL CHECK (papel IN ('ADMIN', 'CATALOGADOR', 'ANALISTA')),
     disponibilidade TEXT NOT NULL DEFAULT 'ATIVO' CHECK (disponibilidade IN ('ATIVO', 'FERIAS', 'AFASTADO')),
     ativo INTEGER NOT NULL DEFAULT 1,
+    is_principal INTEGER NOT NULL DEFAULT 0,
     criado_em TEXT NOT NULL
 );
 
@@ -126,6 +127,8 @@ CREATE TABLE IF NOT EXISTS notificacoes (
     tipo TEXT NOT NULL,
     titulo TEXT NOT NULL,
     mensagem TEXT NOT NULL,
+    nivel TEXT NOT NULL DEFAULT 'INFO',
+    requer_acao INTEGER NOT NULL DEFAULT 0,
     lida INTEGER NOT NULL DEFAULT 0,
     criado_em TEXT NOT NULL
 );
@@ -161,6 +164,52 @@ CREATE TABLE IF NOT EXISTS atualizacoes_pendentes (
     criado_em TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS processo_relacionados (
+    processo_id_a INTEGER NOT NULL REFERENCES processos(id) ON DELETE CASCADE,
+    processo_id_b INTEGER NOT NULL REFERENCES processos(id) ON DELETE CASCADE,
+    criado_por_id INTEGER REFERENCES usuarios(id),
+    criado_em TEXT NOT NULL,
+    PRIMARY KEY (processo_id_a, processo_id_b),
+    CHECK (processo_id_a < processo_id_b)
+);
+
+CREATE TABLE IF NOT EXISTS setores_destino (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome TEXT NOT NULL UNIQUE,
+    sigla TEXT NOT NULL DEFAULT '',
+    ativo INTEGER NOT NULL DEFAULT 1,
+    ordem INTEGER NOT NULL DEFAULT 100,
+    criado_em TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS despachos_externos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    processo_id INTEGER NOT NULL REFERENCES processos(id) ON DELETE CASCADE,
+    setor_id INTEGER NOT NULL REFERENCES setores_destino(id),
+    setor_nome_snapshot TEXT NOT NULL,
+    anotacao TEXT NOT NULL,
+    prazo_retorno TEXT,
+    status TEXT NOT NULL DEFAULT 'EM_TRANSITO' CHECK (status IN ('EM_TRANSITO', 'RETORNADO')),
+    despachado_por_id INTEGER NOT NULL REFERENCES usuarios(id),
+    despachado_em TEXT NOT NULL,
+    retornado_por_id INTEGER REFERENCES usuarios(id),
+    retornado_em TEXT,
+    observacao_retorno TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS alertas_prazo_estado (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+    processo_id INTEGER NOT NULL REFERENCES processos(id) ON DELETE CASCADE,
+    despacho_id INTEGER REFERENCES despachos_externos(id) ON DELETE SET NULL,
+    origem TEXT NOT NULL CHECK (origem IN ('PROCESSO', 'DESPACHO')),
+    adiado_ate TEXT,
+    ultimo_disparo_em TEXT,
+    qtd_disparos INTEGER NOT NULL DEFAULT 0,
+    atualizado_em TEXT NOT NULL,
+    UNIQUE(usuario_id, processo_id, origem)
+);
+
 CREATE INDEX IF NOT EXISTS idx_sessoes_expira ON sessoes(expira_em);
 CREATE INDEX IF NOT EXISTS idx_processos_status ON processos(status);
 CREATE INDEX IF NOT EXISTS idx_processos_responsavel ON processos(responsavel_id, status);
@@ -169,6 +218,10 @@ CREATE INDEX IF NOT EXISTS idx_processos_nup_digitos ON processos(nup_digitos);
 CREATE INDEX IF NOT EXISTS idx_auditoria_processo ON auditoria(processo_id, criado_em DESC);
 CREATE INDEX IF NOT EXISTS idx_notificacoes_usuario ON notificacoes(usuario_id, lida, criado_em DESC);
 CREATE INDEX IF NOT EXISTS idx_proc_etiquetas_etiqueta ON processo_etiquetas(etiqueta_id);
+CREATE INDEX IF NOT EXISTS idx_proc_relacionados_b ON processo_relacionados(processo_id_b);
+CREATE INDEX IF NOT EXISTS idx_despachos_status_prazo ON despachos_externos(status, prazo_retorno);
+CREATE INDEX IF NOT EXISTS idx_despachos_processo ON despachos_externos(processo_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_alertas_usuario_adiado ON alertas_prazo_estado(usuario_id, adiado_ate);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS processos_fts USING fts5(
     nup,
@@ -194,6 +247,11 @@ ETIQUETAS_PADRAO: tuple[tuple[str, str, int, int], ...] = (
     ("Corregedoria / PAD", "#991b1b", 0, 60),
     ("Ofício Externo", "#334155", 0, 70),
     ("Outros", "#475569", 1, 999),
+)
+
+SETORES_PADRAO: tuple[tuple[str, str, int], ...] = (
+    ("Setor 1", "SETOR-1", 10),
+    ("Setor 2", "SETOR-2", 20),
 )
 
 
@@ -227,9 +285,96 @@ def _garantir_etiquetas_padrao(conn: sqlite3.Connection) -> None:
             conn.execute("UPDATE etiquetas SET sistema = 1, ativo = 1 WHERE id = ?", (outros["id"],))
 
 
+def _garantir_setores_padrao(conn: sqlite3.Connection) -> None:
+    agora = agora_iso()
+    total = int(conn.execute("SELECT COUNT(*) FROM setores_destino").fetchone()[0])
+    if total == 0:
+        for nome, sigla, ordem in SETORES_PADRAO:
+            conn.execute(
+                """
+                INSERT INTO setores_destino (nome, sigla, ativo, ordem, criado_em)
+                VALUES (?, ?, 1, ?, ?)
+                """,
+                (nome, sigla, ordem, agora),
+            )
+
+
+def _migrar_usuarios(conn: sqlite3.Connection) -> None:
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'usuarios'"
+    ).fetchone()
+    if row is None:
+        return
+    ddl = str(row["sql"] or "")
+    precisa_recriar = ("'TRIADOR'" in ddl) or ("'CATALOGADOR'" not in ddl)
+    cols = _colunas_tabela(conn, "usuarios")
+
+    if precisa_recriar:
+        if conn.in_transaction:
+            conn.commit()
+        conn.execute("PRAGMA foreign_keys=OFF;")
+        try:
+            sel_principal = "is_principal" if "is_principal" in cols else "0"
+            conn.execute("BEGIN;")
+            conn.execute("DROP TABLE IF EXISTS usuarios_new;")
+            conn.execute(
+                """
+                CREATE TABLE usuarios_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT NOT NULL UNIQUE,
+                    nome_completo TEXT NOT NULL,
+                    email TEXT NOT NULL DEFAULT '',
+                    senha_hash TEXT NOT NULL,
+                    papel TEXT NOT NULL CHECK (papel IN ('ADMIN', 'CATALOGADOR', 'ANALISTA')),
+                    disponibilidade TEXT NOT NULL DEFAULT 'ATIVO' CHECK (disponibilidade IN ('ATIVO', 'FERIAS', 'AFASTADO')),
+                    ativo INTEGER NOT NULL DEFAULT 1,
+                    is_principal INTEGER NOT NULL DEFAULT 0,
+                    criado_em TEXT NOT NULL
+                );
+                """
+            )
+            conn.execute(
+                f"""
+                INSERT INTO usuarios_new (
+                    id, username, nome_completo, email, senha_hash,
+                    papel, disponibilidade, ativo, is_principal, criado_em
+                )
+                SELECT
+                    id, username, nome_completo, email, senha_hash,
+                    CASE WHEN papel = 'TRIADOR' THEN 'CATALOGADOR' ELSE papel END,
+                    disponibilidade, ativo, {sel_principal}, criado_em
+                FROM usuarios;
+                """
+            )
+            conn.execute("DROP TABLE usuarios;")
+            conn.execute("ALTER TABLE usuarios_new RENAME TO usuarios;")
+            conn.commit()
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys=ON;")
+    elif "is_principal" not in cols:
+        conn.execute("ALTER TABLE usuarios ADD COLUMN is_principal INTEGER NOT NULL DEFAULT 0")
+
+    tem_principal = int(conn.execute("SELECT COUNT(*) FROM usuarios WHERE is_principal = 1").fetchone()[0])
+    if tem_principal == 0:
+        adm = conn.execute(
+            "SELECT id FROM usuarios WHERE papel = 'ADMIN' AND lower(username) = 'chefe' ORDER BY id ASC LIMIT 1"
+        ).fetchone()
+        if adm is None:
+            adm = conn.execute(
+                "SELECT id FROM usuarios WHERE papel = 'ADMIN' ORDER BY id ASC LIMIT 1"
+            ).fetchone()
+        if adm is not None:
+            conn.execute("UPDATE usuarios SET is_principal = 1 WHERE id = ?", (int(adm["id"]),))
+
+
 def init_db(conn: sqlite3.Connection) -> None:
-    """Cria tabelas, aplica migrações não-destrutivas, garante etiquetas padrão e FTS5."""
+    """Cria tabelas, aplica migrações não-destrutivas, garante etiquetas/setores padrão e FTS5."""
     conn.executescript(SCHEMA_SQL)
+    _migrar_usuarios(conn)
 
     cols_proc = _colunas_tabela(conn, "processos")
     if "resumo_gabinete" not in cols_proc:
@@ -239,7 +384,14 @@ def init_db(conn: sqlite3.Connection) -> None:
     if "trecho_sugerido" not in cols_proc:
         conn.execute("ALTER TABLE processos ADD COLUMN trecho_sugerido TEXT NOT NULL DEFAULT ''")
 
+    cols_notif = _colunas_tabela(conn, "notificacoes")
+    if "nivel" not in cols_notif:
+        conn.execute("ALTER TABLE notificacoes ADD COLUMN nivel TEXT NOT NULL DEFAULT 'INFO'")
+    if "requer_acao" not in cols_notif:
+        conn.execute("ALTER TABLE notificacoes ADD COLUMN requer_acao INTEGER NOT NULL DEFAULT 0")
+
     _garantir_etiquetas_padrao(conn)
+    _garantir_setores_padrao(conn)
 
     cols_fts = _colunas_tabela(conn, "processos_fts")
     if "resumo_gabinete" not in cols_fts or "etiquetas" not in cols_fts:
@@ -307,7 +459,11 @@ def sync_processo_fts(conn: sqlite3.Connection, processo_id: int) -> None:
     obs_rows = conn.execute(
         """
         SELECT resumo FROM auditoria
-        WHERE processo_id = ? AND acao IN ('OBSERVACAO', 'DISTRIBUICAO', 'REATRIBUICAO', 'STATUS', 'UPLOAD_PROCESSO', 'RETORNO_NUP')
+        WHERE processo_id = ? AND acao IN (
+            'OBSERVACAO', 'DISTRIBUICAO', 'REATRIBUICAO', 'STATUS',
+            'UPLOAD_PROCESSO', 'RETORNO_NUP', 'DESPACHO_EXTERNO',
+            'RETORNO_DESPACHO', 'RETORNO_DESPACHO_PDF', 'ATUALIZACAO_PRAZO'
+        )
         ORDER BY id DESC LIMIT 100
         """,
         (processo_id,),

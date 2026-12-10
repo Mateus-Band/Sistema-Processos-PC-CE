@@ -10,6 +10,7 @@ from sistema_policia.services.processos import (
 from sistema_policia.services.usuarios import atualizar_disponibilidade
 from sistema_policia.web.deps import (
     exigir_papeis,
+    exigir_usuario,
     get_db,
     redirect_com_flash,
     render,
@@ -25,7 +26,7 @@ def painel_chefe(
     q: str = Query(default=""),
     responsavel_id: str = Query(default=""),
 ):
-    usuario = exigir_papeis(request, ("ADMIN", "TRIADOR"))
+    usuario = exigir_usuario(request)
     conn = get_db(request)
 
     resumo = obter_resumo_painel(conn)
@@ -71,7 +72,7 @@ def painel_mudar_disponibilidade(
     csrf_token: str = Form(...),
     disponibilidade: str = Form(...),
 ):
-    usuario = exigir_papeis(request, ("ADMIN", "TRIADOR"))
+    usuario = exigir_papeis(request, ("ADMIN",))
     validar_csrf(usuario, csrf_token)
     try:
         atualizar_disponibilidade(

@@ -11,7 +11,7 @@
         <a href="/painel" class="btn btn-secondary">Limpar</a>
       {% endif %}
     </form>
-    {% if usuario.papel == 'TRIADOR' or modo_edicao %}
+    {% if usuario.papel != 'ADMIN' or modo_edicao %}
     <a href="/triagem" class="btn btn-ok">+ Entrada / Triagem</a>
     {% endif %}
   </div>
@@ -46,13 +46,20 @@
     <div class="kpi-label">Concluídos Hoje</div>
     <div class="kpi-value">{{ resumo.concluidos_hoje }}</div>
   </div>
+  <a href="/despachos" class="kpi-card aviso" style="text-decoration:none;color:inherit;">
+    <div class="kpi-label">Despachos Externos</div>
+    <div class="kpi-value">{{ resumo.despachos_em_transito }}</div>
+    {% if resumo.despachos_atrasados > 0 %}
+    <div class="text-sm" style="color:var(--danger);font-weight:600;">{{ resumo.despachos_atrasados }} atrasado(s)</div>
+    {% endif %}
+  </a>
 </div>
 
 {% if aguardando %}
 <div class="card">
   <div class="page-header" style="margin-bottom:8px;">
     <h2>Fila Aguardando Distribuição ({{ aguardando|length }})</h2>
-    {% if usuario.papel == 'TRIADOR' or modo_edicao %}
+    {% if usuario.papel != 'ADMIN' or modo_edicao %}
     <a href="/triagem" class="btn btn-sm">Ir para Central de Triagem</a>
     {% endif %}
   </div>
@@ -89,7 +96,7 @@
           {% endif %}
         </td>
         <td>
-          {% if usuario.papel == 'TRIADOR' or modo_edicao %}
+          {% if usuario.papel != 'ADMIN' or modo_edicao %}
             <a href="/triagem?processo_id={{ p.id }}" class="btn btn-sm">Distribuir</a>
           {% else %}
             <a href="/processos/{{ p.id }}" class="btn btn-secondary btn-sm">Visualizar</a>
@@ -121,12 +128,12 @@
         {% set cn = carga_nivel(a.total_abertos, a.total_atrasados, a.total_urgentes) %}
         <tr>
           <td>
-            <a href="/painel?responsavel_id={{ a.id }}"><strong>{{ a.nome_completo }}</strong></a>
+            <a href="/painel?responsavel_id={{ a.id }}"><strong>{{ a.nome_completo }}</strong></a>{% if a.papel == 'ADMIN' %} <span class="badge badge-info">ADM</span>{% endif %}
             <div class="muted text-sm">Fila: {{ a.total_na_fila }} • Análise: {{ a.total_em_analise }} • Aguard.: {{ a.total_aguardando_retorno }}</div>
             <div class="load-bar"><div class="load-fill {{ cn.classe }}" style="width:{{ cn.pct }}%;"></div></div>
           </td>
           <td>
-            {% if usuario.papel == 'TRIADOR' or modo_edicao %}
+            {% if usuario.papel == 'ADMIN' and modo_edicao %}
             <form method="post" action="/painel/analistas/{{ a.id }}/disponibilidade" class="inline-form">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <select name="disponibilidade" style="width:auto;padding:4px 6px;font-size:12px;">

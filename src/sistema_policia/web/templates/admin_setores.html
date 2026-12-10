@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Setores de Despacho — Catalogação Gabinete PC-CE{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Gestão de Setores para Despacho Externo</h1>
+  <a href="/despachos" class="btn btn-secondary">Ver Aba Despachos</a>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h2>Novo Setor de Destino</h2>
+    <p class="muted text-sm">Configure aqui os setores ou órgãos autorizados no popup de despacho externo dos processos.</p>
+    <form method="post" action="/admin/setores">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="form-grid">
+        <div class="full">
+          <label for="st_nome">Nome do setor / departamento *</label>
+          <input type="text" id="st_nome" name="nome" required minlength="2" placeholder="Ex: ASJUR - Assessoria Jurídica, DEPAF, DPC...">
+        </div>
+        <div>
+          <label for="st_sigla">Sigla (opcional)</label>
+          <input type="text" id="st_sigla" name="sigla" maxlength="24" placeholder="Ex: ASJUR">
+        </div>
+        <div>
+          <label for="st_ordem">Ordem de exibição</label>
+          <input type="text" id="st_ordem" name="ordem" value="100" pattern="[0-9]+">
+        </div>
+      </div>
+      <div style="margin-top:12px;">
+        <button type="submit" class="btn">Cadastrar Setor</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Setores Cadastrados ({{ setores|length }})</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Setor / Edição</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in setores %}
+        <tr>
+          <td>
+            <form method="post" action="/admin/setores/{{ s.id }}/editar" class="btn-row">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="text" name="nome" value="{{ s.nome }}" required minlength="2" style="width:190px;padding:4px 8px;">
+              <input type="text" name="sigla" value="{{ s.sigla }}" maxlength="24" placeholder="Sigla" style="width:85px;padding:4px 6px;">
+              <input type="text" name="ordem" value="{{ s.ordem }}" style="width:54px;padding:4px 6px;" title="Ordem">
+              <button type="submit" class="btn btn-secondary btn-sm">Salvar</button>
+            </form>
+          </td>
+          <td>
+            <form method="post" action="/admin/setores/{{ s.id }}/ativo" class="inline-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="ativo" value="{{ 0 if s.ativo else 1 }}">
+              {% if s.ativo %}
+                <span class="badge badge-ok">Ativo</span>
+                <button type="submit" class="btn btn-danger btn-sm">Desativar</button>
+              {% else %}
+                <span class="badge badge-normal">Inativo</span>
+                <button type="submit" class="btn btn-ok btn-sm">Reativar</button>
+              {% endif %}
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="2" class="muted">Nenhum setor cadastrado ainda.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

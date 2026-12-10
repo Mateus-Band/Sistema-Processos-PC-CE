@@ -43,7 +43,7 @@ def test_modo_consulta_e_edicao_do_admin(settings_tmp: Settings):
 
         # Cria triadora e analista enquanto em Modo Edição
         for uname, nome, papel in [
-            ("triadora", "Triagem", "TRIADOR"),
+            ("triadora", "Catalogação", "CATALOGADOR"),
             ("ana1", "Analista Um", "ANALISTA"),
         ]:
             r = client_adm.post(
@@ -114,7 +114,7 @@ def test_confirmacao_atualizacao_processo_ja_catalogado(settings_tmp: Settings):
     with TestClient(app) as client_adm, TestClient(app) as client_tri, TestClient(app) as client_a1:
         csrf_adm = _login(client_adm, "chefe", "chefe_password_123")
         for uname, nome, papel in [
-            ("triadora", "Triagem", "TRIADOR"),
+            ("triadora", "Catalogação", "CATALOGADOR"),
             ("ana1", "Analista Um", "ANALISTA"),
         ]:
             client_adm.post(

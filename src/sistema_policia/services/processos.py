@@ -19,6 +19,12 @@ from sistema_policia.db import (
     sync_processo_fts,
 )
 from sistema_policia.parser_suite import extrair_dados_pdf_suite, normalizar_nup
+from sistema_policia.services.alertas import limpar_alertas_processo_concluido
+from sistema_policia.services.despachos import (
+    fechar_despachos_abertos_do_processo,
+    listar_despachos_processo,
+    obter_despacho_ativo_processo,
+)
 from sistema_policia.services.etiquetas import (
     definir_etiquetas_processo,
     mapa_etiquetas_por_processos,
@@ -115,9 +121,9 @@ def _validar_analista_destino(conn: sqlite3.Connection, responsavel_id: int) -> 
         (responsavel_id,),
     ).fetchone()
     if row is None or not row["ativo"]:
-        raise ValueError("Analista responsável não encontrado ou inativo.")
-    if row["papel"] != "ANALISTA":
-        raise ValueError("Somente usuários com papel ANALISTA podem receber processos.")
+        raise ValueError("Responsável não encontrado ou inativo.")
+    if row["papel"] not in ("ANALISTA", "ADMIN"):
+        raise ValueError("Somente usuários Analista ou Administrador podem receber processos.")
     return dict(row)
 
 
@@ -221,8 +227,15 @@ def _aplicar_atualizacao_processo_existente(
         existente["status"] in ("NA_FILA", "EM_ANALISE", "AGUARDANDO_RETORNO")
         and existente["responsavel_id"] is not None
     )
+    retornando_despacho = existente["status"] == "AGUARDANDO_RETORNO"
 
     if responsavel_manual_id and analista_manual:
+        fechar_despachos_abertos_do_processo(
+            conn,
+            processo_id,
+            usuario_id,
+            "Retorno registrado com PDF atualizado e redistribuição",
+        )
         novo_resp: int | None = responsavel_manual_id
         novo_status = "NA_FILA"
         novo_ultimo = responsavel_manual_id
@@ -235,16 +248,44 @@ def _aplicar_atualizacao_processo_existente(
         notif_dest: int | None = novo_resp
     elif em_andamento_com_analista:
         novo_resp = int(existente["responsavel_id"])
-        novo_status = str(existente["status"])
         novo_ultimo = existente["ultimo_responsavel_id"] or novo_resp
-        foi_retorno_flag = int(existente["foi_retorno"])
-        acao_aud = "ATUALIZACAO_PDF"
-        resumo_aud = f"PDF atualizado para v{versao} ({num_paginas} pág.) mantendo com o analista atual."
-        notif_tipo = "PDF_ATUALIZADO"
-        notif_titulo = f"PDF atualizado: {nup}"
-        notif_msg = f"Nova versão (v{versao}) anexada ao processo {nup} ({resumo_efetivo or assunto})."
-        notif_dest = novo_resp
+        if retornando_despacho:
+            fechar_despachos_abertos_do_processo(
+                conn,
+                processo_id,
+                usuario_id,
+                f"Retorno automático ao anexar PDF atualizado (v{versao})",
+            )
+            novo_status = "EM_ANALISE"
+            foi_retorno_flag = 1
+            acao_aud = "RETORNO_DESPACHO_PDF"
+            resumo_aud = (
+                f"Retorno do despacho com PDF atualizado para v{versao} ({num_paginas} pág.); "
+                "processo reaberto em análise mantendo o mesmo responsável."
+            )
+            notif_tipo = "RETORNO_DESPACHO"
+            notif_titulo = f"Retorno de processo despachado: {nup}"
+            notif_msg = (
+                f"Nova versão (v{versao}) anexada ao processo {nup} ({resumo_efetivo or assunto}); "
+                "status alterado para Em Análise."
+            )
+            notif_dest = novo_resp
+        else:
+            novo_status = str(existente["status"])
+            foi_retorno_flag = int(existente["foi_retorno"])
+            acao_aud = "ATUALIZACAO_PDF"
+            resumo_aud = f"PDF atualizado para v{versao} ({num_paginas} pág.) mantendo com o responsável atual."
+            notif_tipo = "PDF_ATUALIZADO"
+            notif_titulo = f"PDF atualizado: {nup}"
+            notif_msg = f"Nova versão (v{versao}) anexada ao processo {nup} ({resumo_efetivo or assunto})."
+            notif_dest = novo_resp
     else:
+        fechar_despachos_abertos_do_processo(
+            conn,
+            processo_id,
+            usuario_id,
+            f"Retorno automático com PDF atualizado (v{versao})",
+        )
         novo_resp = None
         novo_status = "AGUARDANDO_DISTRIBUICAO"
         novo_ultimo = existente["responsavel_id"] or existente["ultimo_responsavel_id"]
@@ -551,6 +592,11 @@ def receber_pdfs(
         if etiqueta_ids:
             definir_etiquetas_processo(conn, processo_id, etiqueta_ids, etiqueta_outros_texto)
 
+        rel_ids_raw = dados_comuns.get("relacionado_ids") or []
+        for rel_id_raw in rel_ids_raw:
+            if str(rel_id_raw).isdigit():
+                _vincular_par_sem_commit(conn, processo_id, int(rel_id_raw), usuario_id)
+
         caminho_rel = _salvar_pdf_disco(settings, processo_id, 1, nome_arquivo, pdf_bytes)
         conn.execute(
             """
@@ -625,7 +671,7 @@ def receber_pdfs(
 
 
 def listar_carga_analistas(conn: sqlite3.Connection) -> list[dict]:
-    """Retorna todos os analistas ativos com sua carga atual de processos."""
+    """Retorna analistas e ADMs ativos com sua carga atual de processos."""
     hoje = hoje_iso()
     rows = conn.execute(
         """
@@ -633,6 +679,7 @@ def listar_carga_analistas(conn: sqlite3.Connection) -> list[dict]:
             u.id,
             u.username,
             u.nome_completo,
+            u.papel,
             u.disponibilidade,
             SUM(CASE WHEN p.status IN ('NA_FILA', 'EM_ANALISE', 'AGUARDANDO_RETORNO') THEN 1 ELSE 0 END) AS total_abertos,
             SUM(CASE WHEN p.status = 'NA_FILA' THEN 1 ELSE 0 END) AS total_na_fila,
@@ -644,9 +691,9 @@ def listar_carga_analistas(conn: sqlite3.Connection) -> list[dict]:
             MAX(p.distribuido_em) AS ultima_distribuicao_em
         FROM usuarios u
         LEFT JOIN processos p ON p.responsavel_id = u.id
-        WHERE u.papel = 'ANALISTA' AND u.ativo = 1
+        WHERE u.papel IN ('ANALISTA', 'ADMIN') AND u.ativo = 1
         GROUP BY u.id
-        ORDER BY u.nome_completo ASC
+        ORDER BY CASE u.papel WHEN 'ANALISTA' THEN 0 ELSE 1 END, u.nome_completo ASC
         """,
         (hoje, hoje),
     ).fetchall()
@@ -654,7 +701,7 @@ def listar_carga_analistas(conn: sqlite3.Connection) -> list[dict]:
 
 
 def sugerir_analista_menor_carga(carga_analistas: list[dict]) -> int | None:
-    """Sugere o analista ATIVO com menor carga ponderada (para auxílio à triadora)."""
+    """Sugere o responsável ATIVO com menor carga ponderada na catalogação."""
     disponiveis = [a for a in carga_analistas if a["disponibilidade"] == "ATIVO"]
     if not disponiveis:
         return None
@@ -662,6 +709,7 @@ def sugerir_analista_menor_carga(carga_analistas: list[dict]) -> int | None:
         key=lambda a: (
             int(a["total_abertos"]) + int(a["total_urgentes"]),
             int(a["total_atrasados"]),
+            0 if a.get("papel", "ANALISTA") == "ANALISTA" else 1,
             a["ultima_distribuicao_em"] or "",
             int(a["id"]),
         )
@@ -687,6 +735,7 @@ def distribuir_ou_reatribuir_processo(
     orgao_origem: str | None = None,
     nivel_acesso: str | None = None,
     observacao: str | None = None,
+    relacionado_ids: list[int] | None = None,
     broker: NotificationBroker | None = None,
 ) -> dict:
     proc = conn.execute("SELECT * FROM processos WHERE id = ?", (processo_id,)).fetchone()
@@ -777,6 +826,11 @@ def distribuir_ou_reatribuir_processo(
             etiqueta_outros_texto if etiqueta_outros_texto is not None else proc["etiqueta_outros_texto"],
         )
 
+    if relacionado_ids:
+        for rel_id in relacionado_ids:
+            if str(rel_id).isdigit():
+                _vincular_par_sem_commit(conn, processo_id, int(rel_id), ator_id)
+
     acao = "REATRIBUICAO" if foi_reatribuicao else "DISTRIBUICAO"
     resumo = (
         f"Reatribuído para {analista['nome_completo']}"
@@ -839,30 +893,7 @@ def distribuir_ou_reatribuir_processo(
 
 
 def usuario_pode_acessar_processo(conn: sqlite3.Connection, usuario: dict, processo_id: int) -> bool:
-    papel = usuario.get("papel")
-    if papel in ("ADMIN", "TRIADOR"):
-        return True
-    uid = int(usuario["id"])
-    row = conn.execute(
-        """
-        SELECT 1 FROM processos p
-        WHERE p.id = ? AND (
-            p.responsavel_id = ?
-            OR p.ultimo_responsavel_id = ?
-            OR EXISTS (
-                SELECT 1 FROM auditoria a
-                WHERE a.processo_id = p.id
-                  AND (
-                      a.usuario_id = ?
-                      OR json_extract(a.detalhes_json, '$.responsavel_id') = ?
-                      OR json_extract(a.detalhes_json, '$.responsavel_anterior_id') = ?
-                  )
-            )
-        )
-        """,
-        (processo_id, uid, uid, uid, uid, uid),
-    ).fetchone()
-    return row is not None
+    return bool(usuario and usuario.get("ativo", 1))
 
 
 def atualizar_andamento_analista(
@@ -926,6 +957,15 @@ def atualizar_andamento_analista(
             {},
         )
 
+    if status_final == "CONCLUIDO":
+        fechar_despachos_abertos_do_processo(
+            conn,
+            processo_id,
+            int(ator["id"]),
+            "Encerrado automaticamente ao concluir o processo",
+        )
+        limpar_alertas_processo_concluido(conn, processo_id)
+
     sync_processo_fts(conn, processo_id)
     conn.commit()
 
@@ -984,27 +1024,6 @@ def buscar_processos(
     params: list[object] = []
     hoje_dt = agora_local().date()
     hoje = hoje_dt.isoformat()
-
-    if usuario["papel"] == "ANALISTA":
-        uid = int(usuario["id"])
-        where.append(
-            """
-            (
-                p.responsavel_id = ?
-                OR p.ultimo_responsavel_id = ?
-                OR EXISTS (
-                    SELECT 1 FROM auditoria a
-                    WHERE a.processo_id = p.id
-                      AND (
-                          a.usuario_id = ?
-                          OR json_extract(a.detalhes_json, '$.responsavel_id') = ?
-                          OR json_extract(a.detalhes_json, '$.responsavel_anterior_id') = ?
-                      )
-                )
-            )
-            """
-        )
-        params.extend([uid, uid, uid, uid, uid])
 
     q_limpa = q.strip()
     match_info: dict[int, tuple[float, str, str]] = {}
@@ -1209,6 +1228,303 @@ def buscar_processos(
     return itens
 
 
+def _vincular_par_sem_commit(
+    conn: sqlite3.Connection,
+    processo_id: int,
+    alvo_id: int,
+    ator_id: int | None,
+) -> bool:
+    if processo_id == alvo_id:
+        return False
+    a, b = (min(processo_id, alvo_id), max(processo_id, alvo_id))
+    existe_a = conn.execute("SELECT id, nup FROM processos WHERE id = ?", (a,)).fetchone()
+    existe_b = conn.execute("SELECT id, nup FROM processos WHERE id = ?", (b,)).fetchone()
+    if existe_a is None or existe_b is None:
+        return False
+    agora = agora_iso()
+    cur = conn.execute(
+        """
+        INSERT OR IGNORE INTO processo_relacionados (processo_id_a, processo_id_b, criado_por_id, criado_em)
+        VALUES (?, ?, ?, ?)
+        """,
+        (a, b, ator_id, agora),
+    )
+    if cur.rowcount and cur.rowcount > 0:
+        registrar_auditoria(
+            conn,
+            int(existe_a["id"]),
+            ator_id,
+            "VINCULAR_PROCESSO",
+            f"Vinculado ao processo relacionado {existe_b['nup']}",
+            {"relacionado_id": int(existe_b["id"]), "relacionado_nup": existe_b["nup"]},
+        )
+        registrar_auditoria(
+            conn,
+            int(existe_b["id"]),
+            ator_id,
+            "VINCULAR_PROCESSO",
+            f"Vinculado ao processo relacionado {existe_a['nup']}",
+            {"relacionado_id": int(existe_a["id"]), "relacionado_nup": existe_a["nup"]},
+        )
+        return True
+    return False
+
+
+def vincular_processos_relacionados(
+    conn: sqlite3.Connection,
+    processo_id: int,
+    alvo_id: int,
+    ator_id: int | None,
+) -> bool:
+    if processo_id == alvo_id:
+        raise ValueError("Um processo não pode ser vinculado a ele mesmo.")
+    proc_a = conn.execute("SELECT id FROM processos WHERE id = ?", (processo_id,)).fetchone()
+    proc_b = conn.execute("SELECT id FROM processos WHERE id = ?", (alvo_id,)).fetchone()
+    if proc_a is None or proc_b is None:
+        raise ValueError("Processo para vínculo não encontrado.")
+    criado = _vincular_par_sem_commit(conn, processo_id, alvo_id, ator_id)
+    conn.commit()
+    return criado
+
+
+def vincular_por_nup(
+    conn: sqlite3.Connection,
+    processo_id: int,
+    nup_alvo: str,
+    ator_id: int | None,
+) -> dict:
+    bruto = (nup_alvo or "").strip()
+    if not bruto:
+        raise ValueError("Informe o NUP do processo relacionado.")
+    norm = normalizar_nup(bruto)
+    nup_busca = norm[0] if norm else bruto
+    digitos = re.sub(r"\D", "", bruto)
+    alvo = conn.execute(
+        "SELECT id, nup FROM processos WHERE nup = ? OR (? != '' AND nup_digitos = ?) LIMIT 1",
+        (nup_busca, digitos, digitos),
+    ).fetchone()
+    if alvo is None:
+        raise ValueError(f"Nenhum processo catalogado encontrado com o NUP '{bruto}'.")
+    if int(alvo["id"]) == processo_id:
+        raise ValueError("Um processo não pode ser vinculado a ele mesmo.")
+    _vincular_par_sem_commit(conn, processo_id, int(alvo["id"]), ator_id)
+    conn.commit()
+    return dict(alvo)
+
+
+def desvincular_processos_relacionados(
+    conn: sqlite3.Connection,
+    processo_id: int,
+    alvo_id: int,
+    ator_id: int | None,
+) -> bool:
+    a, b = (min(processo_id, alvo_id), max(processo_id, alvo_id))
+    proc_b = conn.execute("SELECT nup FROM processos WHERE id = ?", (alvo_id,)).fetchone()
+    cur = conn.execute(
+        "DELETE FROM processo_relacionados WHERE processo_id_a = ? AND processo_id_b = ?",
+        (a, b),
+    )
+    if cur.rowcount and cur.rowcount > 0:
+        nup_txt = proc_b["nup"] if proc_b else f"#{alvo_id}"
+        registrar_auditoria(
+            conn,
+            processo_id,
+            ator_id,
+            "DESVINCULAR_PROCESSO",
+            f"Vínculo removido com o processo {nup_txt}",
+            {"desvinculado_id": alvo_id},
+        )
+        conn.commit()
+        return True
+    return False
+
+
+def listar_processos_relacionados(conn: sqlite3.Connection, processo_id: int) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT
+            p.id, p.nup, p.resumo_gabinete, p.assunto, p.status, p.prioridade, p.prazo,
+            p.responsavel_id,
+            COALESCE(r.nome_completo, '') AS responsavel_nome
+        FROM processo_relacionados pr
+        JOIN processos p ON p.id = CASE
+            WHEN pr.processo_id_a = ? THEN pr.processo_id_b
+            ELSE pr.processo_id_a
+        END
+        LEFT JOIN usuarios r ON r.id = p.responsavel_id
+        WHERE pr.processo_id_a = ? OR pr.processo_id_b = ?
+        ORDER BY p.atualizado_em DESC, p.id DESC
+        """,
+        (processo_id, processo_id, processo_id),
+    ).fetchall()
+    itens = [dict(r) for r in rows]
+    for it in itens:
+        it["status_label"] = STATUS_LABELS.get(str(it["status"]), str(it["status"]))
+    return itens
+
+
+_STOPWORDS_SEMELHANTES = {
+    "para", "como", "pelo", "pela", "pelos", "pelas", "entre", "sobre", "apos", "ante",
+    "contra", "desde", "onde", "quando", "qual", "quais", "este", "esta", "estes", "estas",
+    "esse", "essa", "esses", "essas", "isso", "isto", "aquele", "aquela", "outro", "outra",
+    "outros", "outras", "mesmo", "mesma", "todos", "todas", "todo", "toda", "mais", "menos",
+    "muito", "pouco", "cada", "processo", "processos", "administrativo", "administrativa",
+    "policia", "civil", "estado", "ceara", "pcce", "gabdg", "gabinete", "delegado", "geral",
+    "delegacia", "secretaria", "seguranca", "publica", "defesa", "social", "folha", "folhas",
+    "informacao", "informacoes", "despacho", "assunto", "interessado", "orgao", "unidade",
+    "abertura", "atual", "nivel", "acesso", "restrito", "normal", "urgente", "sigiloso",
+    "publico", "governo", "sistema", "suite", "documento", "documentos", "pagina", "paginas",
+    "protocolo", "data", "numero", "senhor", "senhora", "servidor", "servidora", "diversos",
+    "requerimento", "solicitacao", "solicita", "oficio", "trata", "referente", "conhecimento",
+    "providencias", "manifestacao", "encaminhe", "expediente", "anexo", "junto",
+}
+
+
+def _extrair_termos_relevantes(*textos: str, limite: int = 12) -> list[str]:
+    vistos: set[str] = set()
+    termos: list[str] = []
+    for txt in textos:
+        if not txt:
+            continue
+        for raw in re.findall(r"\w+", txt, flags=re.UNICODE):
+            norm = _remover_acentos(raw)
+            if len(norm) < 4:
+                continue
+            if norm.isdigit():
+                continue
+            if norm in _STOPWORDS_SEMELHANTES:
+                continue
+            if norm not in vistos:
+                vistos.add(norm)
+                termos.append(norm)
+                if len(termos) >= limite:
+                    return termos
+    return termos
+
+
+def buscar_processos_semelhantes(
+    conn: sqlite3.Connection,
+    *,
+    texto_busca: str = "",
+    assunto: str = "",
+    interessado: str = "",
+    trecho: str = "",
+    excluir_processo_id: int | None = None,
+    excluir_nup: str = "",
+    limite: int = 5,
+) -> list[dict]:
+    """Localiza processos já catalogados com assunto, interessado ou tema semelhantes via FTS5."""
+    termos = _extrair_termos_relevantes(texto_busca, interessado, assunto, trecho, limite=12)
+    if not termos:
+        return []
+
+    fts_or = " OR ".join(f'"{t}"*' for t in termos)
+    try:
+        fts_rows = conn.execute(
+            """
+            SELECT
+                rowid AS id,
+                bm25(processos_fts, 20.0, 20.0, 14.0, 8.0, 8.0, 4.0, 4.0, 3.0, 2.0, 1.0) AS score
+            FROM processos_fts
+            WHERE processos_fts MATCH ?
+            ORDER BY score ASC
+            LIMIT 40
+            """,
+            (fts_or,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+
+    if not fts_rows:
+        return []
+
+    scores_bm25 = {int(r["id"]): float(r["score"]) for r in fts_rows}
+    candidato_ids = [
+        pid for pid in scores_bm25.keys()
+        if excluir_processo_id is None or pid != int(excluir_processo_id)
+    ]
+    if not candidato_ids:
+        return []
+
+    placeholders = ",".join("?" for _ in candidato_ids)
+    rows = conn.execute(
+        f"""
+        SELECT
+            p.id, p.nup, p.resumo_gabinete, p.assunto, p.interessado, p.trecho_sugerido,
+            p.categoria_interna, p.status, p.prioridade, p.prazo, p.responsavel_id,
+            COALESCE(r.nome_completo, '') AS responsavel_nome
+        FROM processos p
+        LEFT JOIN usuarios r ON r.id = p.responsavel_id
+        WHERE p.id IN ({placeholders})
+        """,
+        candidato_ids,
+    ).fetchall()
+
+    nup_norm_excluir = excluir_nup.strip()
+    mapa_etiq = mapa_etiquetas_por_processos(conn, [int(r["id"]) for r in rows])
+    termos_set = set(termos)
+
+    ranqueados: list[tuple[tuple[int, float, int], dict]] = []
+    for r in rows:
+        pid = int(r["id"])
+        if nup_norm_excluir and str(r["nup"]) == nup_norm_excluir:
+            continue
+
+        nucleo_txt = " ".join(
+            [
+                str(r["resumo_gabinete"] or ""),
+                str(r["interessado"] or ""),
+                str(r["assunto"] or ""),
+                str(r["categoria_interna"] or ""),
+            ]
+        )
+        resumo_int_txt = _remover_acentos(
+            f"{r['resumo_gabinete'] or ''} {r['interessado'] or ''}"
+        )
+        tokens_cand = set(
+            tok
+            for tok in re.findall(r"\w+", _remover_acentos(f"{nucleo_txt} {r['trecho_sugerido'] or ''}"), flags=re.UNICODE)
+            if len(tok) >= 4
+        )
+
+        # Verifica correspondência exata ou por prefixo >= 4
+        comuns = [
+            t for t in termos
+            if t in tokens_cand or any(tc.startswith(t) for tc in tokens_cand)
+        ]
+        fortes = [t for t in comuns if len(t) >= 6 and t in resumo_int_txt]
+
+        if len(termos_set) >= 2:
+            if len(comuns) < 2 and not fortes:
+                continue
+        else:
+            if not comuns:
+                continue
+
+        bm25_score = scores_bm25.get(pid, 0.0)
+        peso_rank = (len(comuns) * 10) + (len(fortes) * 5)
+        item = {
+            "id": pid,
+            "nup": str(r["nup"]),
+            "titulo": str(r["resumo_gabinete"] or r["assunto"]),
+            "resumo_gabinete": str(r["resumo_gabinete"] or ""),
+            "assunto": str(r["assunto"] or ""),
+            "interessado": str(r["interessado"] or ""),
+            "status": str(r["status"]),
+            "status_label": STATUS_LABELS.get(str(r["status"]), str(r["status"])),
+            "prioridade": str(r["prioridade"]),
+            "prazo": r["prazo"],
+            "responsavel_id": int(r["responsavel_id"]) if r["responsavel_id"] is not None else None,
+            "responsavel_nome": str(r["responsavel_nome"] or ""),
+            "etiquetas": [{"nome": e["nome"], "cor": e["cor"]} for e in mapa_etiq.get(pid, [])],
+            "termos_comuns": comuns[:5],
+        }
+        ranqueados.append(((-peso_rank, bm25_score, -pid), item))
+
+    ranqueados.sort(key=lambda pair: pair[0])
+    return [pair[1] for pair in ranqueados[:limite]]
+
+
 def contar_distribuidos_hoje(conn: sqlite3.Connection) -> int:
     hoje = hoje_iso()
     row = conn.execute(
@@ -1267,6 +1583,9 @@ def obter_processo_detalhe(conn: sqlite3.Connection, processo_id: int) -> dict |
     proc["arquivos"] = [dict(a) for a in arquivos]
     proc["historico"] = [dict(h) for h in historico]
     proc["etiquetas"] = obter_etiquetas_processo(conn, processo_id)
+    proc["relacionados"] = listar_processos_relacionados(conn, processo_id)
+    proc["despacho_ativo"] = obter_despacho_ativo_processo(conn, processo_id)
+    proc["despachos"] = listar_despachos_processo(conn, processo_id)
     return proc
 
 
@@ -1312,7 +1631,19 @@ def obter_resumo_painel(conn: sqlite3.Connection) -> dict:
         """,
         (hoje, hoje, em_48h, hoje, hoje),
     ).fetchone()
-    return {k: int(row[k] or 0) for k in row.keys()} if row else {}
+    resumo = {k: int(row[k] or 0) for k in row.keys()} if row else {}
+    desp_row = conn.execute(
+        """
+        SELECT
+            SUM(CASE WHEN status = 'EM_TRANSITO' THEN 1 ELSE 0 END) AS despachos_em_transito,
+            SUM(CASE WHEN status = 'EM_TRANSITO' AND prazo_retorno IS NOT NULL AND prazo_retorno != '' AND prazo_retorno < ? THEN 1 ELSE 0 END) AS despachos_atrasados
+        FROM despachos_externos
+        """,
+        (hoje,),
+    ).fetchone()
+    resumo["despachos_em_transito"] = int(desp_row["despachos_em_transito"] or 0) if desp_row else 0
+    resumo["despachos_atrasados"] = int(desp_row["despachos_atrasados"] or 0) if desp_row else 0
+    return resumo
 
 
 def listar_auditoria_recente(conn: sqlite3.Connection, limite: int = 120) -> list[dict]:

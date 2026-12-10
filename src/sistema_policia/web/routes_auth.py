@@ -26,7 +26,7 @@ def destino_inicial(usuario: dict) -> str:
     papel = usuario.get("papel")
     if papel == "ADMIN":
         return "/painel"
-    if papel == "TRIADOR":
+    if papel == "CATALOGADOR":
         return "/triagem"
     return "/minha-fila"
 

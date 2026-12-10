@@ -4,6 +4,12 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from sistema_policia.db import criar_backup_seguro
+from sistema_policia.services.despachos import (
+    alternar_ativo_setor,
+    atualizar_setor,
+    criar_setor,
+    listar_setores,
+)
 from sistema_policia.services.etiquetas import (
     CORES_ETIQUETAS,
     alternar_ativo_etiqueta,
@@ -14,6 +20,7 @@ from sistema_policia.services.etiquetas import (
 from sistema_policia.services.processos import listar_auditoria_recente
 from sistema_policia.services.usuarios import (
     alternar_ativo_usuario,
+    alterar_papel_usuario,
     atualizar_disponibilidade,
     criar_usuario,
     listar_usuarios,
@@ -114,6 +121,22 @@ def admin_usuario_ativo(
         return redirect_com_flash("/admin/usuarios", "erro", str(exc))
 
 
+@router.post("/admin/usuarios/{usuario_id}/papel")
+def admin_usuario_papel(
+    request: Request,
+    usuario_id: int,
+    csrf_token: str = Form(...),
+    papel: str = Form(...),
+):
+    usuario = exigir_papeis(request, ("ADMIN",))
+    validar_csrf(usuario, csrf_token)
+    try:
+        alterar_papel_usuario(get_db(request), usuario_id, papel, ator_id=int(usuario["id"]))
+        return redirect_com_flash("/admin/usuarios", "sucesso", "Papel do usuário atualizado.")
+    except ValueError as exc:
+        return redirect_com_flash("/admin/usuarios", "erro", str(exc))
+
+
 @router.post("/admin/usuarios/{usuario_id}/senha")
 def admin_usuario_senha(
     request: Request,
@@ -208,6 +231,79 @@ def admin_etiqueta_ativo(
         return redirect_com_flash("/admin/etiquetas", "sucesso", "Status da etiqueta atualizado.")
     except ValueError as exc:
         return redirect_com_flash("/admin/etiquetas", "erro", str(exc))
+
+
+@router.get("/admin/setores")
+def admin_setores_page(request: Request):
+    exigir_papeis(request, ("ADMIN",))
+    setores = listar_setores(get_db(request), apenas_ativos=False)
+    return render(request, "admin_setores.html", {"setores": setores})
+
+
+@router.post("/admin/setores")
+def admin_criar_setor(
+    request: Request,
+    csrf_token: str = Form(...),
+    nome: str = Form(...),
+    sigla: str = Form(default=""),
+    ordem: int = Form(default=100),
+):
+    usuario = exigir_papeis(request, ("ADMIN",))
+    validar_csrf(usuario, csrf_token)
+    try:
+        criar_setor(
+            get_db(request),
+            nome=nome,
+            sigla=sigla,
+            ordem=ordem,
+            ator_id=int(usuario["id"]),
+        )
+        return redirect_com_flash("/admin/setores", "sucesso", f"Setor '{nome.strip()}' criado.")
+    except ValueError as exc:
+        return redirect_com_flash("/admin/setores", "erro", str(exc))
+
+
+@router.post("/admin/setores/{setor_id}/editar")
+def admin_editar_setor(
+    request: Request,
+    setor_id: int,
+    csrf_token: str = Form(...),
+    nome: str = Form(...),
+    sigla: str = Form(default=""),
+    ordem: int = Form(default=100),
+):
+    usuario = exigir_papeis(request, ("ADMIN",))
+    validar_csrf(usuario, csrf_token)
+    try:
+        atualizar_setor(
+            get_db(request),
+            setor_id,
+            nome=nome,
+            sigla=sigla,
+            ordem=ordem,
+            ator_id=int(usuario["id"]),
+        )
+        return redirect_com_flash("/admin/setores", "sucesso", "Setor atualizado.")
+    except ValueError as exc:
+        return redirect_com_flash("/admin/setores", "erro", str(exc))
+
+
+@router.post("/admin/setores/{setor_id}/ativo")
+def admin_setor_ativo(
+    request: Request,
+    setor_id: int,
+    csrf_token: str = Form(...),
+    ativo: int = Form(...),
+):
+    usuario = exigir_papeis(request, ("ADMIN",))
+    validar_csrf(usuario, csrf_token)
+    try:
+        alternar_ativo_setor(
+            get_db(request), setor_id, ativo == 1, ator_id=int(usuario["id"])
+        )
+        return redirect_com_flash("/admin/setores", "sucesso", "Status do setor atualizado.")
+    except ValueError as exc:
+        return redirect_com_flash("/admin/setores", "erro", str(exc))
 
 
 @router.get("/admin/auditoria")

@@ -801,3 +801,90 @@ textarea {
   font-size: 15px;
   padding: 2px 0;
 }
+
+.btn-despachar-wide {
+  display: block;
+  width: 100%;
+  padding: 12px 18px;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+  background: var(--navy-dark);
+  color: #fff;
+  border: 2px solid var(--gold);
+  border-radius: var(--radius);
+  box-shadow: 0 2px 8px rgba(20, 80, 38, 0.16);
+}
+
+.btn-despachar-wide:hover {
+  background: var(--navy-hover);
+  text-decoration: none;
+}
+
+.despacho-banner {
+  border-left: 4px solid var(--gold);
+  background: #fffbeb;
+}
+
+.similar-box {
+  background: #f5f9f6;
+  border: 1px solid #c9d8ce;
+  border-left: 4px solid var(--teal);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+
+.similar-box h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: var(--navy-dark);
+}
+
+.similar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.similar-item {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+
+.similar-item.vinculado {
+  border-color: var(--ok);
+  border-left: 4px solid var(--ok);
+  background: #f0fdf4;
+}
+
+.alerta-modal-card {
+  max-width: 620px;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid #991b1b;
+}
+
+.alerta-modal-header {
+  padding: 14px 16px;
+  color: #fff;
+  border-bottom: 3px solid var(--gold);
+}
+
+.alerta-modal-header.critico {
+  background: #991b1b;
+}
+
+.alerta-modal-header.aviso {
+  background: #b45309;
+}
+
+.alerta-msg-destaque {
+  padding: 10px 12px;
+  background: #fef2f2;
+  border-left: 4px solid var(--danger);
+  border-radius: 6px;
+  color: #7f1d1d;
+  font-weight: 700;
+}

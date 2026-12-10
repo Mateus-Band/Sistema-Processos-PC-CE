@@ -30,7 +30,7 @@ def test_busca_avancada_bm25_snippets_filtros_e_rbac(settings_tmp: Settings):
     ):
         csrf_adm = _login(client_adm, "chefe", "chefe_password_123")
         for uname, nome, papel in [
-            ("triadora", "Triagem", "TRIADOR"),
+            ("triadora", "Catalogação", "CATALOGADOR"),
             ("ana1", "Analista Um", "ANALISTA"),
             ("ana2", "Analista Dois", "ANALISTA"),
         ]:
@@ -135,13 +135,14 @@ def test_busca_avancada_bm25_snippets_filtros_e_rbac(settings_tmp: Settings):
         assert cat_hoje.status_code == 200
         assert "10051.041782/2026-32" in cat_hoje.text
 
-        # 5. API /api/busca-rapida respeita RBAC (ana1 nao ve processo de ana2)
+        # 5. API /api/busca-rapida dá acesso operacional total à equipe e bloqueia apenas /admin/*
         _login(client_a1, "ana1", "password123")
         api_a1 = client_a1.get("/api/busca-rapida?q=sindicancia")
         assert api_a1.status_code == 200
         nups_a1 = [r["nup"] for r in api_a1.json()["resultados"]]
         assert "10051.010001/2026-01" in nups_a1
-        assert "10051.041782/2026-32" not in nups_a1
+        assert "10051.041782/2026-32" in nups_a1
+        assert client_a1.get("/admin/etiquetas").status_code == 403
 
         # 6. Indicador de produtividade na triagem + barra visual de carga no painel
         tri_html = client_tri.get("/triagem").text

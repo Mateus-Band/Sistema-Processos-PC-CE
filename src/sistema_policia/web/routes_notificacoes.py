@@ -4,8 +4,12 @@ import asyncio
 import json
 
 from fastapi import APIRouter, Form, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
+from sistema_policia.services.alertas import (
+    avaliar_alertas_ativos_usuario,
+    registrar_soneca_alerta,
+)
 from sistema_policia.services.notificacoes import (
     listar_notificacoes,
     marcar_lida,
@@ -26,8 +30,73 @@ router = APIRouter()
 @router.get("/notificacoes")
 def notificacoes_page(request: Request):
     usuario = exigir_usuario(request)
-    notifs = listar_notificacoes(get_db(request), int(usuario["id"]), limite=100)
-    return render(request, "notificacoes.html", {"notifs": notifs})
+    conn = get_db(request)
+    notifs = listar_notificacoes(conn, int(usuario["id"]), limite=100)
+    alertas_ativos = avaliar_alertas_ativos_usuario(conn, usuario)
+    return render(
+        request,
+        "notificacoes.html",
+        {"notifs": notifs, "alertas_ativos": alertas_ativos},
+    )
+
+
+@router.get("/api/alertas/ativos")
+def api_alertas_ativos(request: Request):
+    usuario = exigir_usuario(request)
+    alertas = avaliar_alertas_ativos_usuario(get_db(request), usuario)
+    return JSONResponse({"alertas": alertas})
+
+
+@router.post("/api/alertas/soneca")
+async def api_alertas_soneca(request: Request):
+    usuario = exigir_usuario(request)
+    content_type = (request.headers.get("content-type") or "").lower()
+    csrf_header = request.headers.get("x-csrf-token")
+    if "application/json" in content_type:
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"erro": "JSON inválido."}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"erro": "Corpo inválido."}, status_code=400)
+        csrf_token = csrf_header or str(body.get("csrf_token") or "")
+        validar_csrf(usuario, csrf_token)
+        proc_raw = body.get("processo_id")
+        origem = str(body.get("origem") or "PROCESSO")
+        desp_raw = body.get("despacho_id")
+        opcao_soneca = str(body.get("opcao_soneca") or "")
+        comentario = str(body.get("comentario") or "")
+    else:
+        form = await request.form()
+        csrf_token = csrf_header or str(form.get("csrf_token") or "")
+        validar_csrf(usuario, csrf_token)
+        proc_raw = form.get("processo_id")
+        origem = str(form.get("origem") or "PROCESSO")
+        desp_raw = form.get("despacho_id")
+        opcao_soneca = str(form.get("opcao_soneca") or "")
+        comentario = str(form.get("comentario") or "")
+
+    if not str(proc_raw or "").isdigit():
+        return JSONResponse({"erro": "Processo inválido."}, status_code=400)
+    desp_id = (
+        int(desp_raw)
+        if desp_raw not in (None, "", 0, "0") and str(desp_raw).isdigit()
+        else None
+    )
+
+    try:
+        res = registrar_soneca_alerta(
+            get_db(request),
+            usuario=usuario,
+            processo_id=int(proc_raw),
+            origem=origem,
+            opcao_soneca=opcao_soneca,
+            comentario=comentario,
+            despacho_id=desp_id,
+        )
+        return JSONResponse(res)
+    except ValueError as exc:
+        return JSONResponse({"erro": str(exc)}, status_code=400)
 
 
 @router.post("/notificacoes/{notif_id}/lida")
@@ -73,7 +142,8 @@ async def notificacoes_sse_stream(
                     break
                 try:
                     payload = await asyncio.wait_for(queue.get(), timeout=20.0)
-                    yield f"event: notificacao\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                    evento = str(payload.get("evento") or "notificacao")
+                    yield f"event: {evento}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
                 except TimeoutError:
                     yield ": keepalive\n\n"
         except asyncio.CancelledError:

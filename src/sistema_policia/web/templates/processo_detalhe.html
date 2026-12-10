@@ -30,7 +30,7 @@
     {% if arquivo_ativo_id %}
     <a href="/processos/{{ proc.id }}/pdf?arquivo_id={{ arquivo_ativo_id }}&download=1" class="btn btn-secondary">Baixar PDF Atual</a>
     {% endif %}
-    {% if usuario.papel in ('ADMIN', 'TRIADOR') %}
+    {% if usuario.papel in ('ADMIN', 'CATALOGADOR') %}
     <a href="/painel" class="btn btn-secondary">Voltar ao Painel</a>
     {% else %}
     <a href="/minha-fila" class="btn btn-secondary">Voltar à Minha Fila</a>
@@ -85,7 +85,42 @@
       <p><strong>Última observação:</strong> {{ proc.observacao_atual or "—" }}</p>
     </div>
 
+    {% if proc.despacho_ativo %}
+    {% set pd = prazo_humano(proc.despacho_ativo.prazo_retorno, proc.status) %}
+    <div class="card despacho-banner">
+      <div class="page-header" style="margin-bottom:6px;">
+        <h3 style="margin:0;">Processo Despachado para Outro Setor</h3>
+        <span class="badge badge-warn">Em Trânsito</span>
+      </div>
+      <p style="margin:4px 0;"><strong>Destino:</strong> {{ proc.despacho_ativo.setor_nome_snapshot }}{% if proc.despacho_ativo.setor_sigla %} ({{ proc.despacho_ativo.setor_sigla }}){% endif %}</p>
+      <p style="margin:4px 0;"><strong>Saída:</strong> {{ proc.despacho_ativo.despachado_em|data_br }} • <strong>Por:</strong> {{ proc.despacho_ativo.despachado_por_nome or "—" }}</p>
+      <p style="margin:4px 0;"><strong>Anotação:</strong> {{ proc.despacho_ativo.anotacao }}</p>
+      <p style="margin:4px 0;">
+        <strong>Prazo de volta:</strong>
+        {% if proc.despacho_ativo.prazo_retorno %}
+          <span class="badge badge-{{ pd.classe }}">{{ pd.texto }}</span>
+        {% else %}
+          Sem prazo definido
+        {% endif %}
+      </p>
+      {% if usuario.papel != 'ADMIN' or modo_edicao %}
+      <form method="post" action="/despachos/{{ proc.despacho_ativo.id }}/retorno" class="btn-row" style="margin-top:8px;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="next_url" value="/processos/{{ proc.id }}">
+        <input type="text" name="observacao_retorno" placeholder="Observação do retorno (opcional)..." style="flex:1;min-width:180px;">
+        <button type="submit" class="btn btn-ok btn-sm">Registrar Retorno</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
+
     {% if usuario.papel != 'ADMIN' or modo_edicao %}
+    <div style="margin-bottom:14px;">
+      <button type="button" id="btn-abrir-despachar" class="btn btn-despachar-wide">
+        Despachar para Outro Setor
+      </button>
+    </div>
+
     <div class="card">
       <h3>Registrar Andamento / Despacho Interno</h3>
       <form method="post" action="/processos/{{ proc.id }}/andamento">
@@ -96,9 +131,9 @@
             <option value="">Manter status atual ({{ status_labels.get(proc.status, proc.status) }})</option>
             <option value="NA_FILA" {% if proc.status == 'NA_FILA' %}selected{% endif %}>Na Fila</option>
             <option value="EM_ANALISE" {% if proc.status == 'EM_ANALISE' %}selected{% endif %}>Em Análise</option>
-            <option value="AGUARDANDO_RETORNO" {% if proc.status == 'AGUARDANDO_RETORNO' %}selected{% endif %}>Aguardando Retorno (de outro setor no Suite)</option>
             <option value="CONCLUIDO" {% if proc.status == 'CONCLUIDO' %}selected{% endif %}>Concluído no Suite</option>
           </select>
+          <div class="muted text-sm" style="margin-top:4px;">Para enviar para outro setor externo com prazo de retorno, use o botão <strong>Despachar para Outro Setor</strong> acima.</div>
         </div>
         <div style="margin-bottom:10px;">
           <label for="obs_andamento">Anotação / Despacho interno</label>
@@ -109,7 +144,7 @@
     </div>
     {% endif %}
 
-    {% if usuario.papel == 'TRIADOR' or modo_edicao %}
+    {% if usuario.papel != 'ADMIN' or modo_edicao %}
     <div class="card">
       <h3>Reatribuir / Editar Catalogação, Prazo e Prioridade</h3>
       <form method="post" action="/processos/{{ proc.id }}/atribuir">
@@ -136,12 +171,12 @@
             </div>
           </div>
           <div class="full">
-            <label for="resp_reatrib">Novo analista responsável</label>
+            <label for="resp_reatrib">Novo responsável</label>
             <select id="resp_reatrib" name="responsavel_id" required>
               <option value="">-- Selecione --</option>
               {% for a in carga %}
               <option value="{{ a.id }}" {% if proc.responsavel_id == a.id %}selected{% endif %}>
-                {{ a.nome_completo }} ({{ a.total_abertos }} abertos{% if a.disponibilidade != 'ATIVO' %} - {{ a.disponibilidade }}{% endif %})
+                {{ a.nome_completo }}{% if a.papel == 'ADMIN' %} (ADM){% endif %} ({{ a.total_abertos }} abertos{% if a.disponibilidade != 'ATIVO' %} - {{ a.disponibilidade }}{% endif %})
               </option>
               {% endfor %}
             </select>
@@ -184,6 +219,43 @@
     </div>
     {% endif %}
 
+    {% if proc.relacionados or usuario.papel != 'ADMIN' or modo_edicao %}
+    <div class="card">
+      <h3>Processos Relacionados ({{ proc.relacionados|length }})</h3>
+      {% if proc.relacionados %}
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;">
+        {% for rel in proc.relacionados %}
+        <div class="similar-item" style="margin:0;">
+          <div class="page-header" style="margin-bottom:4px;">
+            <a href="/processos/{{ rel.id }}" class="nup-code">{{ rel.nup }}</a>
+            <div class="btn-row">
+              <span class="badge badge-info">{{ rel.status_label }}</span>
+              {% if usuario.papel != 'ADMIN' or modo_edicao %}
+              <form method="post" action="/processos/{{ proc.id }}/relacionar/{{ rel.id }}/remover" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-secondary btn-sm">Remover</button>
+              </form>
+              {% endif %}
+            </div>
+          </div>
+          <div class="text-sm"><strong>{{ rel.resumo_gabinete or rel.assunto }}</strong></div>
+          <div class="muted text-sm">Resp.: {{ rel.responsavel_nome or "Aguardando distribuição" }}</div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="muted text-sm">Nenhum processo relacionado vinculado.</p>
+      {% endif %}
+      {% if usuario.papel != 'ADMIN' or modo_edicao %}
+      <form method="post" action="/processos/{{ proc.id }}/relacionar" class="btn-row">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="text" name="nup_alvo" placeholder="Digite o NUP para vincular (ex: 10051.012345/2026-01)" style="flex:1;min-width:200px;" required>
+        <button type="submit" class="btn btn-secondary btn-sm">Vincular NUP</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
+
     <div class="card">
       <h3>Histórico e Auditoria</h3>
       <table>
@@ -207,4 +279,52 @@
     </div>
   </div>
 </div>
+
+{% if usuario.papel != 'ADMIN' or modo_edicao %}
+<div id="modal-despachar" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="despachar-modal-titulo">
+  <div class="modal-card" style="max-width:560px;">
+    <div class="page-header" style="margin-bottom:10px;">
+      <h2 id="despachar-modal-titulo" style="margin:0;font-size:18px;">Despachar Processo para Outro Setor</h2>
+      <button type="button" id="btn-fechar-despachar" class="btn btn-secondary btn-sm">Fechar</button>
+    </div>
+    <p class="muted text-sm" style="margin-top:0;">
+      Ao confirmar o despacho externo, o status de <strong>{{ proc.nup }}</strong> será ajustado automaticamente para <strong>Aguardando Retorno</strong>.
+    </p>
+    {% if setores_ativos %}
+    <form method="post" action="/processos/{{ proc.id }}/despachar">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div style="margin-bottom:10px;">
+        <label for="despacho_setor_id">Setor / Local de Destino *</label>
+        <select id="despacho_setor_id" name="setor_id" required>
+          <option value="">-- Selecione o setor de destino --</option>
+          {% for s in setores_ativos %}
+          <option value="{{ s.id }}">{{ s.nome }}{% if s.sigla %} ({{ s.sigla }}){% endif %}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div style="margin-bottom:10px;">
+        <label for="despacho_anotacao">Anotação / Detalhamento do Despacho *</label>
+        <textarea id="despacho_anotacao" name="anotacao" rows="3" required minlength="3" placeholder="Descreva o motivo do encaminhamento, providência solicitada ou número do documento..."></textarea>
+      </div>
+      <div style="margin-bottom:14px;">
+        <label for="despacho_prazo_retorno">Prazo de Volta / Retorno (opcional)</label>
+        <input type="date" id="despacho_prazo_retorno" name="prazo_retorno">
+        <div class="btn-row" style="margin-top:6px;">
+          <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="despacho_prazo_retorno" data-prazo-dias="2">+2d</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="despacho_prazo_retorno" data-prazo-dias="5">+5d</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="despacho_prazo_retorno" data-prazo-dias="10">+10d</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="despacho_prazo_retorno" data-prazo-dias="15">+15d</button>
+        </div>
+      </div>
+      <div class="btn-row" style="justify-content:flex-end;">
+        <button type="button" id="btn-cancelar-despachar" class="btn btn-secondary">Cancelar</button>
+        <button type="submit" class="btn btn-ok">Confirmar Despacho</button>
+      </div>
+    </form>
+    {% else %}
+    <div class="flash flash-erro">Nenhum setor ativo configurado. Peça a um Administrador para cadastrar setores em <strong>Setores</strong>.</div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
 {% endblock %}

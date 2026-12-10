@@ -73,7 +73,8 @@ def obter_sessao_usuario(conn: sqlite3.Connection, raw_token: str | None) -> dic
             u.email,
             u.papel,
             u.disponibilidade,
-            u.ativo
+            u.ativo,
+            u.is_principal
         FROM sessoes s
         JOIN usuarios u ON u.id = s.usuario_id
         WHERE s.token_hash = ?
@@ -121,8 +122,8 @@ def garantir_admin_inicial(conn: sqlite3.Connection, settings: Settings) -> None
         return
     conn.execute(
         """
-        INSERT INTO usuarios (username, nome_completo, email, senha_hash, papel, disponibilidade, ativo, criado_em)
-        VALUES (?, ?, ?, ?, 'ADMIN', 'ATIVO', 1, ?)
+        INSERT INTO usuarios (username, nome_completo, email, senha_hash, papel, disponibilidade, ativo, is_principal, criado_em)
+        VALUES (?, ?, ?, ?, 'ADMIN', 'ATIVO', 1, 1, ?)
         """,
         (
             settings.admin_username.strip().lower(),

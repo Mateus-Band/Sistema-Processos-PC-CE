@@ -7,6 +7,7 @@
     <span class="badge badge-info">{{ fila_triagem|length }} na fila • {{ distribuidos_hoje }} distribuídos hoje</span>
     {% if usuario.papel == 'ADMIN' %}
     <a href="/admin/etiquetas" class="btn btn-secondary btn-sm">Gerenciar Etiquetas</a>
+    <a href="/admin/setores" class="btn btn-secondary btn-sm">Gerenciar Setores</a>
     {% endif %}
   </div>
 </div>
@@ -53,6 +54,7 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}" id="csrf-unitario">
       <input type="hidden" name="modo" value="unitario">
       <input type="hidden" name="confirmar_atualizacao" value="0" id="unit_confirmar_atualizacao">
+      <div id="unit-relacionados-inputs"></div>
 
       <div class="unitario-grid">
         <div>
@@ -128,12 +130,12 @@
               </div>
             </div>
             <div>
-              <label for="responsavel_id_upload">Analista Responsável</label>
+              <label for="responsavel_id_upload">Responsável pela Análise</label>
               <div class="btn-row">
                 <select id="responsavel_id_upload" name="responsavel_id" style="flex:1;">
-                  <option value="">Enviar para fila de triagem (decidir depois)</option>
+                  <option value="">Enviar para fila de catalogação (decidir depois)</option>
                   {% for a in carga %}
-                  <option value="{{ a.id }}">{{ a.nome_completo }} ({{ a.total_abertos }} abertos{% if a.disponibilidade != 'ATIVO' %} - {{ a.disponibilidade }}{% endif %})</option>
+                  <option value="{{ a.id }}">{{ a.nome_completo }}{% if a.papel == 'ADMIN' %} (ADM){% endif %} ({{ a.total_abertos }} abertos{% if a.disponibilidade != 'ATIVO' %} - {{ a.disponibilidade }}{% endif %})</option>
                   {% endfor %}
                 </select>
                 {% if sugerido_id %}
@@ -142,7 +144,7 @@
               </div>
             </div>
             <div class="full">
-              <label for="observacao_manual">Observação / Despacho inicial para o analista</label>
+              <label for="observacao_manual">Observação / Despacho inicial</label>
               <input type="text" id="observacao_manual" name="observacao_manual" placeholder="Instruções iniciais...">
             </div>
           </div>
@@ -150,6 +152,7 @@
           <div style="margin-top:12px;">
             <button type="submit" id="btn-unitario-submit" class="btn btn-ok">Catalogar PDF (e Distribuir se selecionado)</button>
           </div>
+          <div id="unit-semelhantes-box" class="similar-box" style="display:none;margin-top:12px;"></div>
         </div>
       </div>
     </form>
@@ -241,6 +244,7 @@
 
     <form method="post" action="/triagem/processos/{{ selecionado.id }}/distribuir" id="form-distribuir">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div id="dist-relacionados-inputs"></div>
       <div class="form-grid">
         <div class="full">
           <div class="page-header" style="margin-bottom:4px;">
@@ -311,13 +315,13 @@
         </div>
 
         <div class="full">
-          <label for="responsavel_id_dist">Analista Responsável (escolha manual)</label>
+          <label for="responsavel_id_dist">Responsável (escolha manual)</label>
           <div class="btn-row">
             <select id="responsavel_id_dist" name="responsavel_id" required style="flex:1;">
-              <option value="">-- Selecione o analista --</option>
+              <option value="">-- Selecione o responsável --</option>
               {% for a in carga %}
               <option value="{{ a.id }}" {% if selecionado.responsavel_id == a.id %}selected{% endif %}>
-                {{ a.nome_completo }} — {{ a.total_abertos }} abertos{% if a.total_urgentes %} ({{ a.total_urgentes }} urg.){% endif %}{% if a.disponibilidade != 'ATIVO' %} [{{ a.disponibilidade }}]{% endif %}
+                {{ a.nome_completo }}{% if a.papel == 'ADMIN' %} (ADM){% endif %} — {{ a.total_abertos }} abertos{% if a.total_urgentes %} ({{ a.total_urgentes }} urg.){% endif %}{% if a.disponibilidade != 'ATIVO' %} [{{ a.disponibilidade }}]{% endif %}
               </option>
               {% endfor %}
             </select>
@@ -330,7 +334,7 @@
         </div>
 
         <div class="full">
-          <label for="obs_dist">Observação para o analista</label>
+          <label for="obs_dist">Observação para o responsável</label>
           <textarea id="obs_dist" name="observacao" placeholder="Orientações específicas do despacho ou providência esperada...">{{ selecionado.observacao_atual }}</textarea>
         </div>
       </div>
@@ -341,13 +345,49 @@
       </div>
     </form>
 
+    <div id="dist-semelhantes-box"
+         class="similar-box"
+         style="margin-top:14px;{% if not semelhantes_selecionado %}display:none;{% endif %}"
+         data-assunto="{{ selecionado.assunto }}"
+         data-interessado="{{ selecionado.interessado }}"
+         data-excluir-id="{{ selecionado.id }}"
+         data-excluir-nup="{{ selecionado.nup }}">
+      {% if semelhantes_selecionado %}
+      <h4>Processos Semelhantes já Catalogados ({{ semelhantes_selecionado|length }})</h4>
+      <div class="similar-list">
+        {% for sem in semelhantes_selecionado %}
+        <div class="similar-item" data-sem-id="{{ sem.id }}">
+          <div class="page-header" style="margin-bottom:4px;">
+            <div>
+              <a href="/processos/{{ sem.id }}" target="_blank" class="nup-code">{{ sem.nup }}</a>
+              <span class="badge badge-info">{{ sem.status_label }}</span>
+            </div>
+            <div class="btn-row">
+              {% if sem.responsavel_id %}
+              <button type="button" class="btn btn-secondary btn-sm btn-sem-resp" data-resp-id="{{ sem.responsavel_id }}" data-select-target="responsavel_id_dist">
+                Usar mesmo responsável
+              </button>
+              {% endif %}
+              <button type="button" class="btn btn-secondary btn-sm btn-sem-vincular" data-sem-id="{{ sem.id }}" data-inputs-target="dist-relacionados-inputs">
+                Vincular como relacionado
+              </button>
+            </div>
+          </div>
+          <div class="text-sm"><strong>{{ sem.titulo }}</strong></div>
+          <div class="muted text-sm">Resp.: {{ sem.responsavel_nome or "Aguardando distribuição" }}{% if sem.termos_comuns %} • Termos: {{ sem.termos_comuns|join(", ") }}{% endif %}</div>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+
     <div style="margin-top:16px;">
-      <h4 style="margin:0 0 6px;color:var(--navy);">Quadro ao Vivo dos Analistas (clique para selecionar)</h4>
+      <h4 style="margin:0 0 6px;color:var(--navy);">Quadro ao Vivo da Equipe (clique para selecionar)</h4>
       <div style="max-height:240px;overflow-y:auto;">
         <table>
           <thead>
             <tr>
-              <th>Analista</th>
+              <th>Responsável</th>
               <th>Disp.</th>
               <th>Abertos / Carga</th>
               <th>Urg.</th>
@@ -358,7 +398,7 @@
             {% for a in carga %}
             {% set cn = carga_nivel(a.total_abertos, a.total_atrasados, a.total_urgentes) %}
             <tr class="clicavel" data-analista-id="{{ a.id }}">
-              <td>{{ a.nome_completo }}</td>
+              <td>{{ a.nome_completo }}{% if a.papel == 'ADMIN' %} <span class="badge badge-info">ADM</span>{% endif %}</td>
               <td>
                 {% if a.disponibilidade == 'ATIVO' %}
                   <span class="badge badge-ok">Ativo</span>

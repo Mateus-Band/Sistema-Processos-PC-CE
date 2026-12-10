@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}Despachos Externos — Catalogação Gabinete PC-CE{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Acompanhamento de Despachos para Outros Setores</h1>
+  {% if usuario.papel == 'ADMIN' and modo_edicao %}
+  <a href="/admin/setores" class="btn btn-secondary">Gerenciar Setores</a>
+  {% endif %}
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi-card aviso">
+    <div class="kpi-label">Em Trânsito (Aguardando Retorno)</div>
+    <div class="kpi-value">{{ resumo_despachos.em_transito }}</div>
+  </div>
+  <div class="kpi-card urgente">
+    <div class="kpi-label">Retorno Atrasado</div>
+    <div class="kpi-value">{{ resumo_despachos.atrasados }}</div>
+  </div>
+  <div class="kpi-card aviso">
+    <div class="kpi-label">Retorno em até 48h</div>
+    <div class="kpi-value">{{ resumo_despachos.vencendo_48h }}</div>
+  </div>
+  <div class="kpi-card ok">
+    <div class="kpi-label">Já Retornados</div>
+    <div class="kpi-value">{{ resumo_despachos.retornados }}</div>
+  </div>
+</div>
+
+<div class="card">
+  <form method="get" action="/despachos" class="form-grid">
+    <div class="full">
+      <label for="q_desp">Buscar por NUP, resumo, setor ou anotação</label>
+      <input type="text" id="q_desp" name="q" value="{{ q }}" placeholder="Ex: 10051, ASJUR, parecer...">
+    </div>
+    <div>
+      <label for="st_desp">Situação do Despacho</label>
+      <select id="st_desp" name="status">
+        <option value="EM_TRANSITO" {% if status_filtro == 'EM_TRANSITO' %}selected{% endif %}>Em Trânsito (Ativos)</option>
+        <option value="RETORNADO" {% if status_filtro == 'RETORNADO' %}selected{% endif %}>Retornados</option>
+        <option value="TODOS" {% if status_filtro == 'TODOS' %}selected{% endif %}>Todos</option>
+      </select>
+    </div>
+    <div>
+      <label for="setor_desp">Setor de Destino</label>
+      <select id="setor_desp" name="setor_id">
+        <option value="">Todos os setores</option>
+        {% for s in setores %}
+        <option value="{{ s.id }}" {% if setor_filtro == s.id %}selected{% endif %}>{{ s.nome }}{% if not s.ativo %} (Inativo){% endif %}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="pz_desp">Prazo de Volta</label>
+      <select id="pz_desp" name="prazo_filtro">
+        <option value="">Qualquer prazo</option>
+        <option value="vencidos" {% if prazo_filtro == 'vencidos' %}selected{% endif %}>Atrasados</option>
+        <option value="hoje" {% if prazo_filtro == 'hoje' %}selected{% endif %}>Volta hoje</option>
+        <option value="3d" {% if prazo_filtro == '3d' %}selected{% endif %}>Volta nos próximos 3 dias</option>
+        <option value="sem_prazo" {% if prazo_filtro == 'sem_prazo' %}selected{% endif %}>Sem prazo definido</option>
+      </select>
+    </div>
+    <div class="btn-row" style="align-items:flex-end;">
+      <button type="submit" class="btn">Filtrar</button>
+      <a href="/despachos" class="btn btn-secondary">Limpar</a>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h3>Despachos Listados ({{ despachos|length }})</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Processo</th>
+        <th>Setor Destino / Saída</th>
+        <th>Anotação / Detalhamento</th>
+        <th>Prazo de Retorno</th>
+        <th>Situação / Ação</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for d in despachos %}
+      {% set ph = prazo_humano(d.prazo_retorno, 'CONCLUIDO' if d.status == 'RETORNADO' else 'AGUARDANDO_RETORNO') %}
+      <tr>
+        <td>
+          <div class="nup-wrap">
+            <a href="/processos/{{ d.processo_id }}" class="nup-code">{{ d.nup }}</a>
+            <button type="button" class="btn-copy-nup" data-nup="{{ d.nup }}" title="Copiar NUP">Copiar</button>
+          </div>
+          <div><strong>{{ d.resumo_gabinete or d.assunto }}</strong></div>
+          <div class="muted text-sm">Resp.: {{ d.responsavel_nome or "Não atribuído" }}</div>
+        </td>
+        <td>
+          <div><strong>{{ d.setor_nome_snapshot }}</strong>{% if d.setor_sigla %} <span class="badge badge-info">{{ d.setor_sigla }}</span>{% endif %}</div>
+          <div class="muted text-sm">Saída: {{ d.despachado_em|data_br }}</div>
+          <div class="muted text-sm">Por: {{ d.despachado_por_nome or "—" }}</div>
+        </td>
+        <td>{{ d.anotacao }}</td>
+        <td>
+          {% if d.prazo_retorno %}
+            <span class="badge badge-{{ ph.classe }}">{{ ph.texto }}</span>
+          {% else %}
+            <span class="muted">Sem prazo</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if d.status == 'EM_TRANSITO' %}
+            <span class="badge badge-warn">Em Trânsito</span>
+            <form method="post" action="/despachos/{{ d.id }}/retorno" style="margin-top:6px;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="next_url" value="/despachos?status={{ status_filtro }}">
+              <input type="text" name="observacao_retorno" placeholder="Obs. de retorno (opcional)" style="padding:4px 6px;font-size:12px;margin-bottom:4px;">
+              <button type="submit" class="btn btn-ok btn-sm">Registrar Retorno</button>
+            </form>
+          {% else %}
+            <span class="badge badge-ok">Retornado</span>
+            <div class="muted text-sm" style="margin-top:4px;">{{ d.retornado_em|data_br }}{% if d.retornado_por_nome %} • {{ d.retornado_por_nome }}{% endif %}</div>
+            {% if d.observacao_retorno %}
+            <div class="text-sm">{{ d.observacao_retorno }}</div>
+            {% endif %}
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="muted">Nenhum despacho encontrado para os filtros selecionados.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

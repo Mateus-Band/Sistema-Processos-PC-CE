@@ -7,7 +7,7 @@
   <link rel="icon" type="image/png" href="/static/brasao-ceara.png">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body>
+<body{% if usuario %} data-csrf="{{ csrf_token }}"{% endif %}>
   <header class="topbar">
     <div class="topbar-brand">
       <img src="/static/brasao-ceara.png" alt="Brasão do Estado do Ceará" class="topbar-crest">
@@ -18,20 +18,21 @@
     <nav class="nav-links">
       {% if usuario.papel == 'ADMIN' %}
       <a href="/painel" class="{% if request.url.path.startswith('/painel') %}active{% endif %}">Painel Gabinete</a>
+      <a href="/despachos" class="{% if request.url.path.startswith('/despachos') %}active{% endif %}">Despachos</a>
       <a href="/catalogo" class="{% if request.url.path.startswith('/catalogo') %}active{% endif %}">Catálogo &amp; Busca</a>
         {% if modo_edicao %}
       <a href="/triagem" class="{% if request.url.path.startswith('/triagem') %}active{% endif %}">Triagem / Entrada</a>
       <a href="/minha-fila" class="{% if request.url.path.startswith('/minha-fila') %}active{% endif %}">Minha Fila</a>
       <a href="/admin/etiquetas" class="{% if request.url.path.startswith('/admin/etiquetas') %}active{% endif %}">Etiquetas</a>
+      <a href="/admin/setores" class="{% if request.url.path.startswith('/admin/setores') %}active{% endif %}">Setores</a>
       <a href="/admin/usuarios" class="{% if request.url.path.startswith('/admin/usuarios') %}active{% endif %}">Equipe &amp; Backup</a>
       <a href="/admin/auditoria" class="{% if request.url.path.startswith('/admin/auditoria') %}active{% endif %}">Auditoria</a>
         {% endif %}
-      {% elif usuario.papel == 'TRIADOR' %}
+      {% else %}
       <a href="/painel" class="{% if request.url.path.startswith('/painel') %}active{% endif %}">Painel Gabinete</a>
       <a href="/triagem" class="{% if request.url.path.startswith('/triagem') %}active{% endif %}">Triagem / Entrada</a>
-      <a href="/catalogo" class="{% if request.url.path.startswith('/catalogo') %}active{% endif %}">Catálogo &amp; Busca</a>
-      {% else %}
       <a href="/minha-fila" class="{% if request.url.path.startswith('/minha-fila') %}active{% endif %}">Minha Fila</a>
+      <a href="/despachos" class="{% if request.url.path.startswith('/despachos') %}active{% endif %}">Despachos</a>
       <a href="/catalogo" class="{% if request.url.path.startswith('/catalogo') %}active{% endif %}">Catálogo &amp; Busca</a>
       {% endif %}
     </nav>
@@ -63,7 +64,7 @@
         <span id="notif-badge" class="notif-count {% if nao_lidas == 0 %}zero{% endif %}">{{ nao_lidas }}</span>
       </a>
       <a href="/minha-conta" style="color:#f2faf4;" title="Minha conta">
-        <strong>{{ usuario.nome_completo }}</strong> ({{ usuario.papel }})
+        <strong>{{ usuario.nome_completo }}</strong> ({{ papel_labels.get(usuario.papel, usuario.papel) }})
       </a>
       <form method="post" action="/logout" class="inline-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -95,6 +96,43 @@
       </div>
       <div style="margin-top:10px;text-align:right;">
         <a href="/catalogo" id="qs-ver-todos" class="btn btn-secondary btn-sm">Abrir Catálogo Completo</a>
+      </div>
+    </div>
+  </div>
+  <div id="alerta-prazo-modal" class="modal-backdrop" style="display:none;z-index:11000;" role="dialog" aria-modal="true" aria-labelledby="alerta-modal-titulo">
+    <div class="modal-card alerta-modal-card">
+      <div id="alerta-modal-header" class="alerta-modal-header critico">
+        <div class="page-header" style="margin-bottom:0;">
+          <div>
+            <span id="alerta-modal-sev" class="badge badge-urgente">PRAZO CRÍTICO</span>
+            <span id="alerta-modal-cont" class="text-sm" style="margin-left:8px;opacity:0.95;"></span>
+            <h2 id="alerta-modal-titulo" style="margin:6px 0 0;font-size:18px;color:#fff;"></h2>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="btn-alerta-som" class="btn btn-secondary btn-sm" title="Tocar som novamente">Som</button>
+            <button type="button" id="btn-alerta-minimizar" class="btn btn-secondary btn-sm">Minimizar agora</button>
+          </div>
+        </div>
+      </div>
+      <div style="padding:16px;">
+        <div id="alerta-modal-msg" class="alerta-msg-destaque"></div>
+        <div id="alerta-modal-resumo" style="margin:8px 0;font-weight:600;"></div>
+        <div id="alerta-modal-meta" class="muted text-sm" style="margin-bottom:10px;"></div>
+        <div style="margin-bottom:12px;">
+          <a id="alerta-modal-link" href="#" class="btn btn-sm">Abrir Ficha do Processo</a>
+        </div>
+
+        <div style="border-top:1px solid var(--border);padding-top:12px;">
+          <label for="alerta-comentario-input">Comentário de atualização * (registre o que já foi feito ou como vai tratar antes de adiar)</label>
+          <textarea id="alerta-comentario-input" rows="3" minlength="5" placeholder="Ex: Já solicitei informações ao departamento e vou finalizar o despacho hoje à tarde..."></textarea>
+          <div id="alerta-soneca-erro" class="flash flash-erro" style="display:none;margin:8px 0 0;"></div>
+          <div class="btn-row" style="margin-top:10px;justify-content:flex-end;">
+            <span class="muted text-sm" style="margin-right:auto;">Adiar (Soneca):</span>
+            <button type="button" class="btn btn-secondary btn-sm btn-alerta-soneca" data-soneca="2h">Adiar 2h</button>
+            <button type="button" class="btn btn-secondary btn-sm btn-alerta-soneca" data-soneca="4h">Adiar 4h</button>
+            <button type="button" class="btn btn-ok btn-sm btn-alerta-soneca" data-soneca="amanha">Até amanhã (08h)</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>

@@ -16,6 +16,7 @@ from sistema_policia.db import agora_local, hoje_iso
 from sistema_policia.security import obter_sessao_usuario, verificar_csrf
 from sistema_policia.services.notificacoes import NotificationBroker, contar_nao_lidas
 from sistema_policia.services.processos import PRIORIDADE_LABELS, STATUS_LABELS
+from sistema_policia.services.usuarios import PAPEL_LABELS
 
 COOKIE_SESSION = "pcce_session"
 COOKIE_FLASH = "pcce_flash"
@@ -168,6 +169,7 @@ def render(request: Request, template_name: str, context: dict | None = None, st
         "flashes": flashes,
         "status_labels": STATUS_LABELS,
         "prioridade_labels": PRIORIDADE_LABELS,
+        "papel_labels": PAPEL_LABELS,
         "hoje": hoje_iso(),
     }
     if context:

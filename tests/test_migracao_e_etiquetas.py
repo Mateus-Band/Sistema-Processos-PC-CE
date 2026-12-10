@@ -21,7 +21,7 @@ CREATE TABLE usuarios (
     nome_completo TEXT NOT NULL,
     email TEXT NOT NULL DEFAULT '',
     senha_hash TEXT NOT NULL,
-    papel TEXT NOT NULL,
+    papel TEXT NOT NULL CHECK (papel IN ('ADMIN', 'TRIADOR', 'ANALISTA')),
     disponibilidade TEXT NOT NULL DEFAULT 'ATIVO',
     ativo INTEGER NOT NULL DEFAULT 1,
     criado_em TEXT NOT NULL
@@ -125,6 +125,13 @@ def test_migracao_nao_destrutiva_e_crud_etiquetas(tmp_path: Path):
     )
     conn.execute(
         """
+        INSERT INTO usuarios (username, nome_completo, senha_hash, papel, criado_em)
+        VALUES ('maria', 'Maria Triagem Legado', ?, 'TRIADOR', '2026-12-01T10:01:00-03:00')
+        """,
+        (hash_password("segredo123"),),
+    )
+    conn.execute(
+        """
         INSERT INTO processos (
             nup, nup_digitos, assunto, interessado, criado_por_id,
             texto_extraido, criado_em, atualizado_em
@@ -139,6 +146,16 @@ def test_migracao_nao_destrutiva_e_crud_etiquetas(tmp_path: Path):
 
     # Roda init_db sobre banco v1 existente
     init_db(conn)
+
+    # Migração de usuários: TRIADOR -> CATALOGADOR, is_principal no chefe e novo CHECK
+    chefe_row = conn.execute("SELECT papel, is_principal FROM usuarios WHERE username = 'chefe'").fetchone()
+    maria_row = conn.execute("SELECT papel, is_principal FROM usuarios WHERE username = 'maria'").fetchone()
+    assert chefe_row["papel"] == "ADMIN" and chefe_row["is_principal"] == 1
+    assert maria_row["papel"] == "CATALOGADOR" and maria_row["is_principal"] == 0
+
+    # Setores iniciais temporários (Setor 1, Setor 2) populados automaticamente
+    setores = conn.execute("SELECT nome FROM setores_destino ORDER BY ordem ASC").fetchall()
+    assert [s["nome"] for s in setores] == ["Setor 1", "Setor 2"]
 
     cols_proc = {r[1] for r in conn.execute("PRAGMA table_info(processos)").fetchall()}
     assert {"resumo_gabinete", "etiqueta_outros_texto", "trecho_sugerido"}.issubset(cols_proc)

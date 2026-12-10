@@ -42,9 +42,9 @@ def test_fluxo_completo_gabinete_pcce(settings_tmp: Settings):
         assert "unpkg.com" not in login_get.text
         assert "fonts.googleapis.com" not in login_get.text
 
-        # 2. Login do Chefe (ADMIN) e verificação de acesso amplo (inclusive Triagem, Etiquetas e Minha Fila)
+        # 2. Login do Chefe (ADMIN) e verificação de acesso amplo (inclusive Triagem, Etiquetas, Setores e Minha Fila)
         csrf_chefe = _login(client_chefe, "chefe", "chefe_password_123")
-        for rota_adm in ("/painel", "/triagem", "/minha-fila", "/catalogo", "/admin/etiquetas", "/admin/usuarios", "/admin/auditoria"):
+        for rota_adm in ("/painel", "/triagem", "/despachos", "/minha-fila", "/catalogo", "/admin/etiquetas", "/admin/setores", "/admin/usuarios", "/admin/auditoria"):
             assert client_chefe.get(rota_adm).status_code == 200
 
         # Proteção CSRF deve bloquear POST sem token válido
@@ -70,7 +70,7 @@ def test_fluxo_completo_gabinete_pcce(settings_tmp: Settings):
         assert "Requisitório MP" in r_et.text
 
         usuarios_para_criar = [
-            ("triadora", "Maria Triagem", "TRIADOR", "ATIVO", "triagem123"),
+            ("catalogador1", "Maria Catalogação", "CATALOGADOR", "ATIVO", "triagem123"),
             ("ana1", "Analista Alfa", "ANALISTA", "ATIVO", "analista123"),
             ("ana2", "Analista Beta", "ANALISTA", "ATIVO", "analista123"),
             ("ana3", "Analista Gama (Férias)", "ANALISTA", "FERIAS", "analista123"),
@@ -100,8 +100,8 @@ def test_fluxo_completo_gabinete_pcce(settings_tmp: Settings):
         u_a3 = conn.execute("SELECT id FROM usuarios WHERE username = 'ana3'").fetchone()
         assert et_outros and et_mp and u_a1 and u_a2 and u_a3
 
-        # 3. Triadora testa preview instantâneo + entrada unitária obrigatória com prazo manual sobreposto
-        csrf_tri = _login(client_triadora, "triadora", "triagem123")
+        # 3. Catalogadora testa preview instantâneo + entrada unitária obrigatória com prazo manual sobreposto
+        csrf_tri = _login(client_triadora, "catalogador1", "triagem123")
         pdf_unitario = gerar_pdf_suite_sintetico(
             nup="10051.033333/2026-30",
             assunto="JUDICIAL - CITAÇÃO / INTIMAÇÃO / NOTIFICAÇÃO",
@@ -211,7 +211,7 @@ def test_fluxo_completo_gabinete_pcce(settings_tmp: Settings):
             == "AGUARDANDO_DISTRIBUICAO"
         )
 
-        # Sugestão de menor carga ignora ana3 (FERIAS)
+        # Sugestão de menor carga ignora ana3 (FERIAS) e prioriza quem tem menor carga (ana2)
         carga = listar_carga_analistas(conn)
         sugerido = sugerir_analista_menor_carga(carga)
         assert sugerido == u_a2["id"]
@@ -254,13 +254,21 @@ def test_fluxo_completo_gabinete_pcce(settings_tmp: Settings):
         assert sse_resp.status_code == 200
         assert "event: ping" in sse_resp.text
 
-        # 7. RBAC: Analista 2 NÃO pode ver ficha nem PDF Restrito atribuído apenas ao Analista 1
-        _login(client_a2, "ana2", "analista123")
-        assert client_a2.get(f"/processos/{p_norm['id']}").status_code == 403
-        assert client_a2.get(f"/processos/{p_norm['id']}/pdf").status_code == 403
+        # 7. Acesso operacional unificado vs bloqueio administrativo:
+        # Analista 2 acessa catálogo e ficha de qualquer processo, mas NÃO acessa gestão ADM (/admin/*)
+        csrf_a2 = _login(client_a2, "ana2", "analista123")
+        assert client_a2.get(f"/processos/{p_norm['id']}").status_code == 200
+        assert client_a2.get(f"/processos/{p_norm['id']}/pdf").status_code == 200
         cat_a2 = client_a2.get("/catalogo?q=readaptacao")
         assert cat_a2.status_code == 200
-        assert "10051.011111/2026-10" not in cat_a2.text
+        assert "10051.011111/2026-10" in cat_a2.text
+        assert client_a2.get("/admin/usuarios").status_code == 403
+        assert client_a2.get("/admin/setores").status_code == 403
+        assert client_triadora.get("/admin/usuarios").status_code == 403
+        assert client_a2.post(
+            f"/painel/analistas/{u_a1['id']}/disponibilidade",
+            data={"csrf_token": csrf_a2, "disponibilidade": "FERIAS"},
+        ).status_code == 403
 
         # 8. Busca FTS5 por resumo, etiqueta Outros customizada, sem acentos e por NUP pontuado
         assert "10051.011111/2026-10" in client_a1.get("/catalogo?q=readaptacao").text

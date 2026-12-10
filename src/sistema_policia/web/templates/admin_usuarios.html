@@ -26,9 +26,9 @@
         <div>
           <label for="u_papel">Papel no sistema</label>
           <select id="u_papel" name="papel" required>
-            <option value="ANALISTA">Analista (Recebe processos)</option>
-            <option value="TRIADOR">Triador(a) (Entrada e distribuição)</option>
-            <option value="ADMIN">Admin / Chefe de Gabinete</option>
+            <option value="ANALISTA">Analista</option>
+            <option value="CATALOGADOR">Catalogador(a) (Entrada e distribuição)</option>
+            <option value="ADMIN">Administrador (Chefe / Equipe ADM)</option>
           </select>
         </div>
         <div>
@@ -55,7 +55,7 @@
   </div>
 
   <div class="card">
-    <h2>Backups Salvos no Container</h2>
+    <h2>Backups Salvos Localmente</h2>
     <table>
       <thead>
         <tr>
@@ -98,7 +98,23 @@
           <strong>{{ u.nome_completo }}</strong>
           <div class="muted text-sm">{{ u.username }}{% if u.email %} • {{ u.email }}{% endif %}</div>
         </td>
-        <td><span class="badge badge-info">{{ u.papel }}</span></td>
+        <td>
+          <div>
+            <span class="badge badge-info">{{ papel_labels.get(u.papel, u.papel) }}</span>
+            {% if u.is_principal == 1 %}<span class="badge badge-retorno" title="Administrador principal protegido">Principal</span>{% endif %}
+          </div>
+          {% if u.is_principal != 1 and u.id != usuario.id %}
+          <form method="post" action="/admin/usuarios/{{ u.id }}/papel" class="inline-form" style="margin-top:4px;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <select name="papel" style="width:auto;padding:3px 6px;font-size:11px;">
+              <option value="ANALISTA" {% if u.papel == 'ANALISTA' %}selected{% endif %}>Analista</option>
+              <option value="CATALOGADOR" {% if u.papel == 'CATALOGADOR' %}selected{% endif %}>Catalogador</option>
+              <option value="ADMIN" {% if u.papel == 'ADMIN' %}selected{% endif %}>Administrador</option>
+            </select>
+            <button type="submit" class="btn btn-secondary btn-sm">Alterar</button>
+          </form>
+          {% endif %}
+        </td>
         <td>
           <form method="post" action="/admin/usuarios/{{ u.id }}/disponibilidade" class="inline-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -116,7 +132,7 @@
             <input type="hidden" name="ativo" value="{{ 0 if u.ativo else 1 }}">
             {% if u.ativo %}
               <span class="badge badge-ok">Ativa</span>
-              {% if u.id != usuario.id %}
+              {% if u.id != usuario.id and u.is_principal != 1 %}
               <button type="submit" class="btn btn-danger btn-sm">Desativar</button>
               {% endif %}
             {% else %}
@@ -126,11 +142,15 @@
           </form>
         </td>
         <td>
+          {% if u.is_principal == 1 and u.id != usuario.id %}
+            <span class="muted text-sm">Protegido (somente o próprio)</span>
+          {% else %}
           <form method="post" action="/admin/usuarios/{{ u.id }}/senha" class="btn-row">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="password" name="nova_senha" placeholder="Nova senha" minlength="6" required style="width:140px;padding:4px 6px;">
             <button type="submit" class="btn btn-secondary btn-sm">Trocar</button>
           </form>
+          {% endif %}
         </td>
       </tr>
       {% endfor %}

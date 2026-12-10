@@ -3,11 +3,52 @@
 {% block content %}
 <div class="page-header">
   <h1>Central de Notificações</h1>
-  <form method="post" action="/notificacoes/ler-todas">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button type="submit" class="btn btn-secondary">Marcar todas como lidas</button>
-  </form>
+  <div class="btn-row">
+    <button type="button" id="btn-testar-alarme" class="btn btn-secondary">Testar Som do Alarme</button>
+    <form method="post" action="/notificacoes/ler-todas">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-secondary">Marcar todas como lidas</button>
+    </form>
+  </div>
 </div>
+
+{% if alertas_ativos %}
+<div class="card" style="border-left:4px solid var(--danger);background:#fff7f7;">
+  <h3>Alertas Ativos de Prazos e Urgências ({{ alertas_ativos|length }})</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Nível</th>
+        <th>Processo</th>
+        <th>Alerta</th>
+        <th>Ação</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for al in alertas_ativos %}
+      <tr>
+        <td>
+          {% if al.nivel == 'CRITICO' %}
+            <span class="badge badge-urgente">CRÍTICO</span>
+          {% else %}
+            <span class="badge badge-alta">AVISO</span>
+          {% endif %}
+        </td>
+        <td>
+          <a href="/processos/{{ al.processo_id }}" class="nup-code">{{ al.nup }}</a>
+          <div class="text-sm">{{ al.resumo }}</div>
+        </td>
+        <td>{{ al.mensagem }}</td>
+        <td class="btn-row">
+          <button type="button" class="btn btn-sm btn-abrir-alerta-direto" data-alerta-idx="{{ loop.index0 }}">Responder / Soneca</button>
+          <a href="/processos/{{ al.processo_id }}" class="btn btn-secondary btn-sm">Abrir</a>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
 
 <div class="card">
   <table>

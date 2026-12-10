@@ -10,7 +10,7 @@
     <h2>Dados do Usuário</h2>
     <p><strong>Nome:</strong> {{ usuario.nome_completo }}</p>
     <p><strong>Login:</strong> {{ usuario.username }}</p>
-    <p><strong>Papel:</strong> {{ usuario.papel }}</p>
+    <p><strong>Papel:</strong> {{ papel_labels.get(usuario.papel, usuario.papel) }}</p>
     <p><strong>E-mail:</strong> {{ usuario.email or "Não informado" }}</p>
     <p><strong>Disponibilidade:</strong> {{ usuario.disponibilidade }}</p>
   </div>

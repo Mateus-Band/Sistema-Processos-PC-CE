@@ -42,6 +42,7 @@ class Settings:
     smtp_password: str = ""
     smtp_from: str = ""
     smtp_tls: bool = True
+    alert_check_interval_seconds: int = 60
 
     @property
     def db_path(self) -> Path:
@@ -89,4 +90,5 @@ class Settings:
             smtp_password=os.getenv("SMTP_PASSWORD", ""),
             smtp_from=os.getenv("SMTP_FROM", ""),
             smtp_tls=_env_bool("SMTP_TLS", True),
+            alert_check_interval_seconds=int(os.getenv("ALERT_CHECK_INTERVAL_SECONDS", "60")),
         )

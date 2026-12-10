@@ -6,25 +6,30 @@ import sqlite3
 from sistema_policia.db import agora_iso
 from sistema_policia.security import hash_password, revogar_todas_sessoes_usuario
 
-PAPEIS_VALIDOS = ("ADMIN", "TRIADOR", "ANALISTA")
+PAPEIS_VALIDOS = ("ADMIN", "CATALOGADOR", "ANALISTA")
+PAPEL_LABELS = {
+    "ADMIN": "Administrador",
+    "CATALOGADOR": "Catalogador",
+    "ANALISTA": "Analista",
+}
 DISPONIBILIDADES_VALIDAS = ("ATIVO", "FERIAS", "AFASTADO")
 
 
 def listar_usuarios(conn: sqlite3.Connection, apenas_ativos: bool = False) -> list[dict]:
     sql = """
-        SELECT id, username, nome_completo, email, papel, disponibilidade, ativo, criado_em
+        SELECT id, username, nome_completo, email, papel, disponibilidade, ativo, is_principal, criado_em
         FROM usuarios
     """
     if apenas_ativos:
         sql += " WHERE ativo = 1"
-    sql += " ORDER BY CASE papel WHEN 'ADMIN' THEN 0 WHEN 'TRIADOR' THEN 1 ELSE 2 END, nome_completo ASC"
+    sql += " ORDER BY CASE papel WHEN 'ADMIN' THEN 0 WHEN 'CATALOGADOR' THEN 1 ELSE 2 END, is_principal DESC, nome_completo ASC"
     return [dict(r) for r in conn.execute(sql).fetchall()]
 
 
 def obter_usuario(conn: sqlite3.Connection, usuario_id: int) -> dict | None:
     row = conn.execute(
         """
-        SELECT id, username, nome_completo, email, papel, disponibilidade, ativo, criado_em
+        SELECT id, username, nome_completo, email, papel, disponibilidade, ativo, is_principal, criado_em
         FROM usuarios WHERE id = ?
         """,
         (usuario_id,),
@@ -137,6 +142,8 @@ def alternar_ativo_usuario(
     alvo = obter_usuario(conn, usuario_id)
     if not alvo:
         raise ValueError("Usuário não encontrado.")
+    if int(alvo.get("is_principal") or 0) == 1 and not ativo:
+        raise ValueError("O administrador principal não pode ser desativado.")
 
     agora = agora_iso()
     conn.execute("UPDATE usuarios SET ativo = ? WHERE id = ?", (1 if ativo else 0, usuario_id))
@@ -158,6 +165,40 @@ def alternar_ativo_usuario(
     conn.commit()
 
 
+def alterar_papel_usuario(
+    conn: sqlite3.Connection,
+    usuario_id: int,
+    novo_papel: str,
+    ator_id: int | None = None,
+) -> None:
+    papel_limpo = novo_papel.strip().upper()
+    if papel_limpo not in PAPEIS_VALIDOS:
+        raise ValueError(f"Papel inválido: {papel_limpo}")
+    if ator_id is not None and ator_id == usuario_id:
+        raise ValueError("Você não pode alterar seu próprio papel.")
+    alvo = obter_usuario(conn, usuario_id)
+    if not alvo:
+        raise ValueError("Usuário não encontrado.")
+    if int(alvo.get("is_principal") or 0) == 1:
+        raise ValueError("O papel do administrador principal não pode ser alterado.")
+
+    agora = agora_iso()
+    conn.execute("UPDATE usuarios SET papel = ? WHERE id = ?", (papel_limpo, usuario_id))
+    conn.execute(
+        """
+        INSERT INTO auditoria (processo_id, usuario_id, acao, resumo, detalhes_json, criado_em)
+        VALUES (NULL, ?, 'ALTERAR_PAPEL', ?, ?, ?)
+        """,
+        (
+            ator_id,
+            f"Papel de {alvo['nome_completo']} alterado para {PAPEL_LABELS.get(papel_limpo, papel_limpo)}",
+            json.dumps({"usuario_alvo_id": usuario_id, "papel_anterior": alvo["papel"], "papel_novo": papel_limpo}),
+            agora,
+        ),
+    )
+    conn.commit()
+
+
 def redefinir_senha(
     conn: sqlite3.Connection,
     usuario_id: int,
@@ -169,6 +210,8 @@ def redefinir_senha(
     alvo = obter_usuario(conn, usuario_id)
     if not alvo:
         raise ValueError("Usuário não encontrado.")
+    if int(alvo.get("is_principal") or 0) == 1 and ator_id is not None and ator_id != usuario_id:
+        raise ValueError("A senha do administrador principal só pode ser alterada por ele mesmo.")
 
     agora = agora_iso()
     conn.execute("UPDATE usuarios SET senha_hash = ? WHERE id = ?", (hash_password(nova_senha), usuario_id))
