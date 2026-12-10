@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from sistema_policia.config import Settings
-from sistema_policia.db import agora_local, hoje_iso
+from sistema_policia.db import agora_local, connect_db, hoje_iso
 from sistema_policia.security import obter_sessao_usuario, verificar_csrf
 from sistema_policia.services.notificacoes import NotificationBroker, contar_nao_lidas
 from sistema_policia.services.processos import PRIORIDADE_LABELS, STATUS_LABELS
@@ -81,7 +81,22 @@ templates.env.globals["carga_nivel"] = _carga_nivel
 
 
 def get_db(request: Request) -> sqlite3.Connection:
-    return request.app.state.db
+    conn = getattr(request.state, "db", None)
+    if conn is None:
+        conn = connect_db(get_settings(request).db_path)
+        request.state.db = conn
+    return conn
+
+
+def fechar_db_request(request: Request) -> None:
+    conn = getattr(request.state, "db", None)
+    if conn is not None:
+        request.state.db = None
+        try:
+            if conn.in_transaction:
+                conn.rollback()
+        finally:
+            conn.close()
 
 
 def get_settings(request: Request) -> Settings:
@@ -101,10 +116,17 @@ def obter_usuario_atual(request: Request) -> dict | None:
     return usuario
 
 
-def exigir_usuario(request: Request) -> dict:
+def exigir_usuario(request: Request, *, permitir_troca_pendente: bool = False) -> dict:
     usuario = obter_usuario_atual(request)
     if usuario is None:
         raise HTTPException(status_code=303, headers={"Location": "/login"})
+    if int(usuario.get("precisa_trocar_senha") or 0) == 1 and not permitir_troca_pendente:
+        if request.url.path.startswith("/api/"):
+            raise HTTPException(
+                status_code=403,
+                detail="É obrigatório alterar sua senha inicial antes de continuar.",
+            )
+        raise HTTPException(status_code=303, headers={"Location": "/minha-conta"})
     return usuario
 
 
@@ -154,7 +176,13 @@ def redirect_com_flash(url: str, tipo: str, texto: str) -> RedirectResponse:
     return resp
 
 
-def render(request: Request, template_name: str, context: dict | None = None, status_code: int = 200) -> HTMLResponse:
+def render(
+    request: Request,
+    template_name: str,
+    context: dict | None = None,
+    status_code: int = 200,
+    headers: dict[str, str] | None = None,
+) -> HTMLResponse:
     usuario = obter_usuario_atual(request)
     conn = get_db(request)
     nao_lidas = contar_nao_lidas(conn, int(usuario["id"])) if usuario else 0
@@ -175,7 +203,13 @@ def render(request: Request, template_name: str, context: dict | None = None, st
     if context:
         ctx.update(context)
 
-    response = templates.TemplateResponse(request, template_name, ctx, status_code=status_code)
+    response = templates.TemplateResponse(
+        request,
+        template_name,
+        ctx,
+        status_code=status_code,
+        headers=headers,
+    )
     if flashes:
         response.delete_cookie(COOKIE_FLASH)
     return response

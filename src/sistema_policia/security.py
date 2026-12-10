@@ -5,6 +5,8 @@ import hmac
 import os
 import secrets
 import sqlite3
+import threading
+import time
 from datetime import datetime, timedelta
 
 from sistema_policia.config import Settings
@@ -74,7 +76,8 @@ def obter_sessao_usuario(conn: sqlite3.Connection, raw_token: str | None) -> dic
             u.papel,
             u.disponibilidade,
             u.ativo,
-            u.is_principal
+            u.is_principal,
+            u.precisa_trocar_senha
         FROM sessoes s
         JOIN usuarios u ON u.id = s.usuario_id
         WHERE s.token_hash = ?
@@ -103,9 +106,20 @@ def revogar_sessao(conn: sqlite3.Connection, raw_token: str | None) -> None:
     conn.commit()
 
 
-def revogar_todas_sessoes_usuario(conn: sqlite3.Connection, usuario_id: int) -> None:
-    """Remove todas as sessões ativas de um usuário."""
-    conn.execute("DELETE FROM sessoes WHERE usuario_id = ?", (usuario_id,))
+def revogar_todas_sessoes_usuario(
+    conn: sqlite3.Connection,
+    usuario_id: int,
+    *,
+    exceto_token_hash: str | None = None,
+) -> None:
+    """Remove sessões ativas de um usuário (opcionalmente preservando a sessão atual)."""
+    if exceto_token_hash:
+        conn.execute(
+            "DELETE FROM sessoes WHERE usuario_id = ? AND token_hash != ?",
+            (usuario_id, exceto_token_hash),
+        )
+    else:
+        conn.execute("DELETE FROM sessoes WHERE usuario_id = ?", (usuario_id,))
 
 
 def verificar_csrf(sessao_csrf: str | None, form_csrf: str | None) -> bool:
@@ -120,17 +134,92 @@ def garantir_admin_inicial(conn: sqlite3.Connection, settings: Settings) -> None
     count = conn.execute("SELECT COUNT(*) FROM usuarios").fetchone()[0]
     if count > 0:
         return
+    exigir_troca = 1 if settings.force_password_change_first_login else 0
     conn.execute(
         """
-        INSERT INTO usuarios (username, nome_completo, email, senha_hash, papel, disponibilidade, ativo, is_principal, criado_em)
-        VALUES (?, ?, ?, ?, 'ADMIN', 'ATIVO', 1, 1, ?)
+        INSERT INTO usuarios (
+            username, nome_completo, email, senha_hash, papel,
+            disponibilidade, ativo, is_principal, precisa_trocar_senha, criado_em
+        )
+        VALUES (?, ?, ?, ?, 'ADMIN', 'ATIVO', 1, 1, ?, ?)
         """,
         (
             settings.admin_username.strip().lower(),
             settings.admin_nome_completo,
             "",
             hash_password(settings.admin_initial_password),
+            exigir_troca,
             agora_iso(),
         ),
     )
     conn.commit()
+
+
+class LoginRateLimiter:
+    """Limitador em memória para proteger /login contra tentativas repetidas (força bruta)."""
+
+    def __init__(
+        self,
+        max_attempts: int = 5,
+        window_seconds: int = 900,
+        lockout_seconds: int = 300,
+    ) -> None:
+        self.max_attempts = max(1, int(max_attempts))
+        self.window_seconds = max(1, int(window_seconds))
+        self.lockout_seconds = max(1, int(lockout_seconds))
+        self._lock = threading.Lock()
+        self._falhas_chave: dict[tuple[str, str], list[float]] = {}
+        self._falhas_ip: dict[str, list[float]] = {}
+        self._bloqueado_ate: dict[tuple[str, str], float] = {}
+        self._ip_bloqueado_ate: dict[str, float] = {}
+
+    def verificar_bloqueio(self, ip: str, username: str) -> int:
+        agora = time.monotonic()
+        ip_norm = (ip or "desconhecido").strip()
+        user_norm = (username or "").strip().lower()
+        chave = (ip_norm, user_norm)
+        with self._lock:
+            ate_ip = self._ip_bloqueado_ate.get(ip_norm, 0.0)
+            ate_ch = self._bloqueado_ate.get(chave, 0.0)
+            ate = max(ate_ip, ate_ch)
+            if ate > agora:
+                return max(1, int(ate - agora) + 1)
+            if ip_norm in self._ip_bloqueado_ate and ate_ip <= agora:
+                self._ip_bloqueado_ate.pop(ip_norm, None)
+            if chave in self._bloqueado_ate and ate_ch <= agora:
+                self._bloqueado_ate.pop(chave, None)
+            return 0
+
+    def registrar_falha(self, ip: str, username: str) -> int:
+        agora = time.monotonic()
+        corte = agora - self.window_seconds
+        ip_norm = (ip or "desconhecido").strip()
+        user_norm = (username or "").strip().lower()
+        chave = (ip_norm, user_norm)
+        with self._lock:
+            hist_ch = [t for t in self._falhas_chave.get(chave, []) if t > corte]
+            hist_ch.append(agora)
+            self._falhas_chave[chave] = hist_ch
+
+            hist_ip = [t for t in self._falhas_ip.get(ip_norm, []) if t > corte]
+            hist_ip.append(agora)
+            self._falhas_ip[ip_norm] = hist_ip
+
+            bloqueado = 0
+            if len(hist_ch) >= self.max_attempts:
+                self._bloqueado_ate[chave] = agora + self.lockout_seconds
+                self._falhas_chave.pop(chave, None)
+                bloqueado = self.lockout_seconds
+            if len(hist_ip) >= self.max_attempts * 3:
+                self._ip_bloqueado_ate[ip_norm] = agora + self.lockout_seconds
+                self._falhas_ip.pop(ip_norm, None)
+                bloqueado = self.lockout_seconds
+            return bloqueado
+
+    def limpar_sucesso(self, ip: str, username: str) -> None:
+        ip_norm = (ip or "desconhecido").strip()
+        user_norm = (username or "").strip().lower()
+        chave = (ip_norm, user_norm)
+        with self._lock:
+            self._falhas_chave.pop(chave, None)
+            self._bloqueado_ate.pop(chave, None)

@@ -17,6 +17,7 @@ from sistema_policia.services.notificacoes import (
 )
 from sistema_policia.web.deps import (
     exigir_usuario,
+    fechar_db_request,
     get_broker,
     get_db,
     redirect_com_flash,
@@ -127,6 +128,7 @@ async def notificacoes_sse_stream(
     once: int = Query(default=0),
 ):
     usuario = exigir_usuario(request)
+    fechar_db_request(request)
     usuario_id = int(usuario["id"])
     broker = get_broker(request)
     loop = asyncio.get_running_loop()

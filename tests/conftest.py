@@ -68,6 +68,7 @@ def settings_tmp(tmp_path: Path) -> Settings:
         admin_username="chefe",
         admin_initial_password="chefe_password_123",
         alert_check_interval_seconds=0,
+        force_password_change_first_login=False,
     )
 
 

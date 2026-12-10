@@ -78,6 +78,7 @@ def admin_criar_usuario(
             senha=senha,
             papel=papel,
             disponibilidade=disponibilidade,
+            precisa_trocar_senha=get_settings(request).force_password_change_first_login,
             ator_id=int(usuario["id"]),
         )
         return redirect_com_flash("/admin/usuarios", "sucesso", f"Usuário '{username}' criado.")
@@ -147,7 +148,13 @@ def admin_usuario_senha(
     usuario = exigir_papeis(request, ("ADMIN",))
     validar_csrf(usuario, csrf_token)
     try:
-        redefinir_senha(get_db(request), usuario_id, nova_senha, ator_id=int(usuario["id"]))
+        redefinir_senha(
+            get_db(request),
+            usuario_id,
+            nova_senha,
+            ator_id=int(usuario["id"]),
+            exigir_troca_proximo_login=get_settings(request).force_password_change_first_login,
+        )
         return redirect_com_flash("/admin/usuarios", "sucesso", "Senha redefinida com sucesso.")
     except ValueError as exc:
         return redirect_com_flash("/admin/usuarios", "erro", str(exc))
@@ -365,6 +372,6 @@ def admin_baixar_backup(request: Request, nome: str):
     settings = get_settings(request)
     base = settings.backups_dir.resolve()
     alvo = (base / nome).resolve()
-    if not str(alvo).startswith(str(base)) or not alvo.is_file():
+    if not alvo.is_relative_to(base) or not alvo.is_file():
         raise HTTPException(status_code=404, detail="Backup não encontrado.")
     return FileResponse(path=str(alvo), media_type="application/gzip", filename=alvo.name)

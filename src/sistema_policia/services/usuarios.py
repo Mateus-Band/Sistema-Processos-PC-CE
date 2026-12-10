@@ -13,11 +13,12 @@ PAPEL_LABELS = {
     "ANALISTA": "Analista",
 }
 DISPONIBILIDADES_VALIDAS = ("ATIVO", "FERIAS", "AFASTADO")
+MIN_PASSWORD_LENGTH = 8
 
 
 def listar_usuarios(conn: sqlite3.Connection, apenas_ativos: bool = False) -> list[dict]:
     sql = """
-        SELECT id, username, nome_completo, email, papel, disponibilidade, ativo, is_principal, criado_em
+        SELECT id, username, nome_completo, email, papel, disponibilidade, ativo, is_principal, precisa_trocar_senha, criado_em
         FROM usuarios
     """
     if apenas_ativos:
@@ -29,7 +30,7 @@ def listar_usuarios(conn: sqlite3.Connection, apenas_ativos: bool = False) -> li
 def obter_usuario(conn: sqlite3.Connection, usuario_id: int) -> dict | None:
     row = conn.execute(
         """
-        SELECT id, username, nome_completo, email, papel, disponibilidade, ativo, is_principal, criado_em
+        SELECT id, username, nome_completo, email, papel, disponibilidade, ativo, is_principal, precisa_trocar_senha, criado_em
         FROM usuarios WHERE id = ?
         """,
         (usuario_id,),
@@ -46,6 +47,7 @@ def criar_usuario(
     papel: str,
     email: str = "",
     disponibilidade: str = "ATIVO",
+    precisa_trocar_senha: bool = False,
     ator_id: int | None = None,
 ) -> int:
     username_limpo = username.strip().lower()
@@ -57,8 +59,8 @@ def criar_usuario(
         raise ValueError("O login de usuário deve ter ao menos 3 caracteres.")
     if not nome_limpo:
         raise ValueError("O nome completo é obrigatório.")
-    if len(senha) < 6:
-        raise ValueError("A senha deve ter pelo menos 6 caracteres.")
+    if len(senha) < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"A senha deve ter pelo menos {MIN_PASSWORD_LENGTH} caracteres.")
     if papel_limpo not in PAPEIS_VALIDOS:
         raise ValueError(f"Papel inválido: {papel_limpo}")
     if disp_limpa not in DISPONIBILIDADES_VALIDAS:
@@ -71,8 +73,11 @@ def criar_usuario(
     agora = agora_iso()
     cur = conn.execute(
         """
-        INSERT INTO usuarios (username, nome_completo, email, senha_hash, papel, disponibilidade, ativo, criado_em)
-        VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+        INSERT INTO usuarios (
+            username, nome_completo, email, senha_hash, papel,
+            disponibilidade, ativo, precisa_trocar_senha, criado_em
+        )
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
         """,
         (
             username_limpo,
@@ -81,6 +86,7 @@ def criar_usuario(
             hash_password(senha),
             papel_limpo,
             disp_limpa,
+            1 if precisa_trocar_senha else 0,
             agora,
         ),
     )
@@ -204,9 +210,12 @@ def redefinir_senha(
     usuario_id: int,
     nova_senha: str,
     ator_id: int | None = None,
+    *,
+    manter_token_hash: str | None = None,
+    exigir_troca_proximo_login: bool = False,
 ) -> None:
-    if len(nova_senha) < 6:
-        raise ValueError("A nova senha deve ter pelo menos 6 caracteres.")
+    if len(nova_senha) < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"A nova senha deve ter pelo menos {MIN_PASSWORD_LENGTH} caracteres.")
     alvo = obter_usuario(conn, usuario_id)
     if not alvo:
         raise ValueError("Usuário não encontrado.")
@@ -214,8 +223,15 @@ def redefinir_senha(
         raise ValueError("A senha do administrador principal só pode ser alterada por ele mesmo.")
 
     agora = agora_iso()
-    conn.execute("UPDATE usuarios SET senha_hash = ? WHERE id = ?", (hash_password(nova_senha), usuario_id))
-    if ator_id is not None and ator_id != usuario_id:
+    eh_proprio_usuario = ator_id is not None and ator_id == usuario_id
+    nova_flag_troca = 0 if eh_proprio_usuario else (1 if exigir_troca_proximo_login else 0)
+    conn.execute(
+        "UPDATE usuarios SET senha_hash = ?, precisa_trocar_senha = ? WHERE id = ?",
+        (hash_password(nova_senha), nova_flag_troca, usuario_id),
+    )
+    if eh_proprio_usuario:
+        revogar_todas_sessoes_usuario(conn, usuario_id, exceto_token_hash=manter_token_hash)
+    else:
         revogar_todas_sessoes_usuario(conn, usuario_id)
 
     conn.execute(
