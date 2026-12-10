@@ -8,6 +8,7 @@ from sistema_policia.services.despachos import (
     alternar_ativo_setor,
     atualizar_setor,
     criar_setor,
+    excluir_setor,
     listar_setores,
 )
 from sistema_policia.services.etiquetas import (
@@ -325,6 +326,21 @@ def admin_setor_ativo(
             get_db(request), setor_id, ativo == 1, ator_id=int(usuario["id"])
         )
         return redirect_com_flash("/admin/setores", "sucesso", "Status do setor atualizado.")
+    except ValueError as exc:
+        return redirect_com_flash("/admin/setores", "erro", str(exc))
+
+
+@router.post("/admin/setores/{setor_id}/excluir")
+def admin_excluir_setor(
+    request: Request,
+    setor_id: int,
+    csrf_token: str = Form(...),
+):
+    usuario = exigir_papeis(request, ("ADMIN",))
+    validar_csrf(usuario, csrf_token)
+    try:
+        nome = excluir_setor(get_db(request), setor_id, ator_id=int(usuario["id"]))
+        return redirect_com_flash("/admin/setores", "sucesso", f"Setor '{nome}' removido.")
     except ValueError as exc:
         return redirect_com_flash("/admin/setores", "erro", str(exc))
 

@@ -54,17 +54,23 @@
             </form>
           </td>
           <td>
-            <form method="post" action="/admin/setores/{{ s.id }}/ativo" class="inline-form">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-              <input type="hidden" name="ativo" value="{{ 0 if s.ativo else 1 }}">
-              {% if s.ativo %}
-                <span class="badge badge-ok">Ativo</span>
-                <button type="submit" class="btn btn-danger btn-sm">Desativar</button>
-              {% else %}
-                <span class="badge badge-normal">Inativo</span>
-                <button type="submit" class="btn btn-ok btn-sm">Reativar</button>
-              {% endif %}
-            </form>
+            <div class="btn-row">
+              <form method="post" action="/admin/setores/{{ s.id }}/ativo" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="ativo" value="{{ 0 if s.ativo else 1 }}">
+                {% if s.ativo %}
+                  <span class="badge badge-ok">Ativo</span>
+                  <button type="submit" class="btn btn-secondary btn-sm">Desativar</button>
+                {% else %}
+                  <span class="badge badge-normal">Inativo</span>
+                  <button type="submit" class="btn btn-ok btn-sm">Reativar</button>
+                {% endif %}
+              </form>
+              <form method="post" action="/admin/setores/{{ s.id }}/excluir" class="inline-form" data-confirm="Excluir definitivamente o setor '{{ s.nome }}'? Os despachos já registrados manterão o nome no histórico.">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-danger btn-sm">Excluir</button>
+              </form>
+            </div>
           </td>
         </tr>
         {% else %}

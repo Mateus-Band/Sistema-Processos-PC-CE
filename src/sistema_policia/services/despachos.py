@@ -165,6 +165,32 @@ def alternar_ativo_setor(
     conn.commit()
 
 
+def excluir_setor(
+    conn: sqlite3.Connection,
+    setor_id: int,
+    ator_id: int | None = None,
+) -> str:
+    """Remove definitivamente um setor preservando o nome no histórico de despachos."""
+    atual = obter_setor(conn, setor_id)
+    if atual is None:
+        raise ValueError("Setor não encontrado.")
+    conn.execute("DELETE FROM setores_destino WHERE id = ?", (setor_id,))
+    _registrar_auditoria(
+        conn,
+        None,
+        ator_id,
+        "EXCLUIR_SETOR",
+        f"Setor removido: {atual['nome']}",
+        {
+            "setor_id": setor_id,
+            "nome": atual["nome"],
+            "sigla": atual["sigla"],
+        },
+    )
+    conn.commit()
+    return str(atual["nome"])
+
+
 def fechar_despachos_abertos_do_processo(
     conn: sqlite3.Connection,
     processo_id: int,

@@ -2,7 +2,7 @@
 
 Aplicação web interna (100% na rede local da Polícia Civil do Ceará — PCCE/GABDG, compatível com **Windows Nativo** e **Linux Nativo**) para catalogar PDFs de processos administrativos vindos do **Suite**, detectar processos semelhantes e atualizações de NUP, apoiar a distribuição entre analistas e administradores e dar controle completo de prazos, despachos externos e urgências.
 
-Consulte o planejamento completo em [docs/PLANEJAMENTO.md](docs/PLANEJAMENTO.md), o guia técnico de instalação e manutenção em [GUIA_INSTALACAO_MANUTENCAO.pdf](GUIA_INSTALACAO_MANUTENCAO.pdf) e o tutorial prático para a equipe em [TUTORIAL.pdf](TUTORIAL.pdf).
+Consulte o planejamento completo em [docs/PLANEJAMENTO.md](docs/PLANEJAMENTO.md), o guia técnico de instalação e manutenção em [GUIA_INSTALACAO_MANUTENCAO.pdf](GUIA_INSTALACAO_MANUTENCAO.pdf), o manual de backups e restauração em [BACKUPS.pdf](BACKUPS.pdf) e o tutorial prático para a equipe em [TUTORIAL.pdf](TUTORIAL.pdf).
 
 ## Funcionalidades da Plataforma
 
@@ -81,6 +81,8 @@ Acesse `http://127.0.0.1:3000`. Os dados (`sistema.db`, `pdfs/`, `pendentes/` e 
 uv run sistema-policia backup
 # ou via painel web: Equipe & Backup -> Gerar e Baixar Backup Completo (.tar.gz)
 ```
+
+Veja o passo a passo completo de agendamento diário, retenção, verificação de integridade e restauração em [BACKUPS.pdf](BACKUPS.pdf).
 
 ## Testes Automatizados
 

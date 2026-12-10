@@ -207,7 +207,7 @@ CREATE TABLE IF NOT EXISTS setores_destino (
 CREATE TABLE IF NOT EXISTS despachos_externos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     processo_id INTEGER NOT NULL REFERENCES processos(id) ON DELETE CASCADE,
-    setor_id INTEGER NOT NULL REFERENCES setores_destino(id),
+    setor_id INTEGER REFERENCES setores_destino(id) ON DELETE SET NULL,
     setor_nome_snapshot TEXT NOT NULL,
     anotacao TEXT NOT NULL,
     prazo_retorno TEXT,
@@ -311,6 +311,13 @@ def _garantir_setores_padrao(conn: sqlite3.Connection) -> None:
     agora = agora_iso()
     total = int(conn.execute("SELECT COUNT(*) FROM setores_destino").fetchone()[0])
     if total == 0:
+        ja_gerenciou = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM auditoria WHERE acao IN ('CRIAR_SETOR', 'EXCLUIR_SETOR')"
+            ).fetchone()[0]
+        )
+        if ja_gerenciou > 0:
+            return
         for nome, sigla, ordem in SETORES_PADRAO:
             conn.execute(
                 """
@@ -319,6 +326,69 @@ def _garantir_setores_padrao(conn: sqlite3.Connection) -> None:
                 """,
                 (nome, sigla, ordem, agora),
             )
+
+
+def _migrar_despachos_externos(conn: sqlite3.Connection) -> None:
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'despachos_externos'"
+    ).fetchone()
+    if row is None:
+        return
+    ddl_upper = str(row["sql"] or "").upper()
+    if "ON DELETE SET NULL" in ddl_upper and "SETOR_ID INTEGER NOT NULL" not in ddl_upper:
+        return
+
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("PRAGMA foreign_keys=OFF;")
+    try:
+        conn.execute("BEGIN;")
+        conn.execute("DROP TABLE IF EXISTS despachos_externos_nova;")
+        conn.execute(
+            """
+            CREATE TABLE despachos_externos_nova (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                processo_id INTEGER NOT NULL REFERENCES processos(id) ON DELETE CASCADE,
+                setor_id INTEGER REFERENCES setores_destino(id) ON DELETE SET NULL,
+                setor_nome_snapshot TEXT NOT NULL,
+                anotacao TEXT NOT NULL,
+                prazo_retorno TEXT,
+                status TEXT NOT NULL DEFAULT 'EM_TRANSITO' CHECK (status IN ('EM_TRANSITO', 'RETORNADO')),
+                despachado_por_id INTEGER NOT NULL REFERENCES usuarios(id),
+                despachado_em TEXT NOT NULL,
+                retornado_por_id INTEGER REFERENCES usuarios(id),
+                retornado_em TEXT,
+                observacao_retorno TEXT NOT NULL DEFAULT ''
+            );
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO despachos_externos_nova (
+                id, processo_id, setor_id, setor_nome_snapshot, anotacao, prazo_retorno,
+                status, despachado_por_id, despachado_em, retornado_por_id, retornado_em, observacao_retorno
+            )
+            SELECT
+                id, processo_id, setor_id, setor_nome_snapshot, anotacao, prazo_retorno,
+                status, despachado_por_id, despachado_em, retornado_por_id, retornado_em, observacao_retorno
+            FROM despachos_externos;
+            """
+        )
+        conn.execute("DROP TABLE despachos_externos;")
+        conn.execute("ALTER TABLE despachos_externos_nova RENAME TO despachos_externos;")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_despachos_status_prazo ON despachos_externos(status, prazo_retorno);"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_despachos_processo ON despachos_externos(processo_id, id DESC);"
+        )
+        conn.commit()
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON;")
 
 
 def _migrar_usuarios(conn: sqlite3.Connection) -> None:
@@ -402,6 +472,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     """Cria tabelas, aplica migrações não-destrutivas, garante etiquetas/setores padrão e FTS5."""
     conn.executescript(SCHEMA_SQL)
     _migrar_usuarios(conn)
+    _migrar_despachos_externos(conn)
 
     cols_proc = _colunas_tabela(conn, "processos")
     if "resumo_gabinete" not in cols_proc:

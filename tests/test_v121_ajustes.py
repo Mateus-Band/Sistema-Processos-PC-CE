@@ -436,3 +436,182 @@ def test_notificacoes_lida_em_limpeza_automatica_e_manual(settings_tmp: Settings
             follow_redirects=True,
         )
         assert "Nenhuma notificação lida para limpar." in r_limpar_vazio.text
+
+
+def test_migracao_despachos_externos_on_delete_set_null(tmp_path):
+    db_path = tmp_path / "legado_setores.db"
+    conn = connect_db(db_path)
+    try:
+        init_db(conn)
+        conn.execute(
+            """
+            INSERT INTO usuarios (username, nome_completo, email, senha_hash, papel, disponibilidade, ativo, is_principal, precisa_trocar_senha, criado_em)
+            VALUES ('u_leg', 'Usuario Legado', '', 'h', 'ANALISTA', 'ATIVO', 1, 0, 0, '2026-12-01T10:00:00-03:00')
+            """
+        )
+        uid = int(conn.execute("SELECT id FROM usuarios WHERE username = 'u_leg'").fetchone()["id"])
+        conn.execute(
+            """
+            INSERT INTO processos (nup, nup_digitos, assunto, criado_por_id, criado_em, atualizado_em)
+            VALUES ('10051.094444/2026-04', '10051094444202604', 'LEGADO', ?, '2026-12-01T10:00:00-03:00', '2026-12-01T10:00:00-03:00')
+            """,
+            (uid,),
+        )
+        pid = int(conn.execute("SELECT id FROM processos WHERE nup = '10051.094444/2026-04'").fetchone()["id"])
+        setor_id = int(conn.execute("SELECT id FROM setores_destino WHERE nome = 'Setor 1'").fetchone()["id"])
+
+        conn.executescript(
+            """
+            DROP TABLE despachos_externos;
+            CREATE TABLE despachos_externos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                processo_id INTEGER NOT NULL REFERENCES processos(id) ON DELETE CASCADE,
+                setor_id INTEGER NOT NULL REFERENCES setores_destino(id),
+                setor_nome_snapshot TEXT NOT NULL,
+                anotacao TEXT NOT NULL,
+                prazo_retorno TEXT,
+                status TEXT NOT NULL DEFAULT 'EM_TRANSITO' CHECK (status IN ('EM_TRANSITO', 'RETORNADO')),
+                despachado_por_id INTEGER NOT NULL REFERENCES usuarios(id),
+                despachado_em TEXT NOT NULL,
+                retornado_por_id INTEGER REFERENCES usuarios(id),
+                retornado_em TEXT,
+                observacao_retorno TEXT NOT NULL DEFAULT ''
+            );
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO despachos_externos (processo_id, setor_id, setor_nome_snapshot, anotacao, status, despachado_por_id, despachado_em)
+            VALUES (?, ?, 'Setor 1', 'Enviado antes da migracao', 'EM_TRANSITO', ?, '2026-12-01T10:05:00-03:00')
+            """,
+            (pid, setor_id, uid),
+        )
+        conn.commit()
+
+        ddl_antes = str(
+            conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'despachos_externos'"
+            ).fetchone()["sql"]
+        ).upper()
+        assert "ON DELETE SET NULL" not in ddl_antes
+
+        init_db(conn)
+        init_db(conn)  # Verifica idempotencia
+
+        ddl_depois = str(
+            conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'despachos_externos'"
+            ).fetchone()["sql"]
+        ).upper()
+        assert "ON DELETE SET NULL" in ddl_depois
+        assert "SETOR_ID INTEGER NOT NULL" not in ddl_depois
+
+        desp_preservado = conn.execute(
+            "SELECT setor_id, setor_nome_snapshot, anotacao FROM despachos_externos WHERE processo_id = ?",
+            (pid,),
+        ).fetchone()
+        assert desp_preservado is not None
+        assert desp_preservado["setor_id"] == setor_id
+        assert desp_preservado["setor_nome_snapshot"] == "Setor 1"
+    finally:
+        conn.close()
+
+
+def test_exclusao_setores_preserva_historico_despachos(settings_tmp: Settings):
+    app = create_app(settings_tmp)
+    with TestClient(app) as client_chefe, TestClient(app) as client_ana:
+        csrf_chefe = _login(client_chefe, "chefe", "chefe_password_123")
+        conn: sqlite3.Connection = app.state.db
+
+        client_chefe.post(
+            "/admin/usuarios",
+            data={
+                "csrf_token": csrf_chefe,
+                "username": "ana_setor",
+                "nome_completo": "Analista Setor",
+                "papel": "ANALISTA",
+                "disponibilidade": "ATIVO",
+                "senha": "password123",
+            },
+        )
+        csrf_ana = _login(client_ana, "ana_setor", "password123")
+        ana_id = int(conn.execute("SELECT id FROM usuarios WHERE username = 'ana_setor'").fetchone()["id"])
+
+        setor1 = conn.execute("SELECT id FROM setores_destino WHERE nome = 'Setor 1'").fetchone()
+        setor2 = conn.execute("SELECT id FROM setores_destino WHERE nome = 'Setor 2'").fetchone()
+        assert setor1 is not None and setor2 is not None
+
+        # Nao-ADM nao pode excluir setor
+        assert (
+            client_ana.post(
+                f"/admin/setores/{setor2['id']}/excluir",
+                data={"csrf_token": csrf_ana},
+            ).status_code
+            == 403
+        )
+
+        # Exclui setor sem vinculos (Setor 2)
+        r_del2 = client_chefe.post(
+            f"/admin/setores/{setor2['id']}/excluir",
+            data={"csrf_token": csrf_chefe},
+            follow_redirects=True,
+        )
+        assert r_del2.status_code == 200
+        assert "Setor &#39;Setor 2&#39; removido." in r_del2.text or "Setor 'Setor 2' removido." in r_del2.text
+        assert conn.execute("SELECT id FROM setores_destino WHERE id = ?", (setor2["id"],)).fetchone() is None
+
+        # Cria processo e despacha para Setor 1
+        pdf = gerar_pdf_suite_sintetico(
+            nup="10051.095555/2026-05",
+            assunto="SETOR EXCLUSAO",
+            interessado="SERVIDOR SETOR",
+        )
+        hoje_br = agora_local().date().strftime("%d/%m/%Y")
+        client_ana.post(
+            "/triagem/upload",
+            data={
+                "csrf_token": csrf_ana,
+                "modo": "unitario",
+                "resumo_gabinete": "Processo para testar exclusão de setor com histórico",
+                "prazo_manual": hoje_br,
+                "responsavel_id": str(ana_id),
+            },
+            files=[("arquivos", ("10051095555202605.pdf", pdf, "application/pdf"))],
+        )
+        proc = conn.execute("SELECT id FROM processos WHERE nup = '10051.095555/2026-05'").fetchone()
+        proc_id = int(proc["id"])
+        client_ana.post(
+            f"/processos/{proc_id}/despachar",
+            data={
+                "csrf_token": csrf_ana,
+                "setor_id": str(setor1["id"]),
+                "anotacao": "Encaminhado ao Setor 1 antes da exclusao do cadastro",
+                "prazo_retorno": hoje_br,
+            },
+        )
+
+        # Exclui Setor 1 mesmo tendo despacho historico -> sucesso e historico preservado!
+        r_del1 = client_chefe.post(
+            f"/admin/setores/{setor1['id']}/excluir",
+            data={"csrf_token": csrf_chefe},
+            follow_redirects=True,
+        )
+        assert r_del1.status_code == 200
+        assert "removido" in r_del1.text
+        assert conn.execute("SELECT id FROM setores_destino WHERE id = ?", (setor1["id"],)).fetchone() is None
+
+        desp_after = conn.execute(
+            "SELECT setor_id, setor_nome_snapshot, anotacao FROM despachos_externos WHERE processo_id = ?",
+            (proc_id,),
+        ).fetchone()
+        assert desp_after is not None
+        assert desp_after["setor_id"] is None
+        assert desp_after["setor_nome_snapshot"] == "Setor 1"
+
+        # Aba Despachos e Ficha do Processo continuam abrindo normalmente mostrando Setor 1
+        assert "Setor 1" in client_ana.get("/despachos").text
+        assert "Setor 1" in client_ana.get(f"/processos/{proc_id}").text
+
+        # Reiniciar init_db com todos os setores excluidos nao recria Setor 1 / Setor 2 automaticamente
+        init_db(conn)
+        assert conn.execute("SELECT COUNT(*) FROM setores_destino").fetchone()[0] == 0
