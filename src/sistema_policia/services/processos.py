@@ -20,7 +20,11 @@ from sistema_policia.db import (
     sanitize_fts_query,
     sync_processo_fts,
 )
-from sistema_policia.parser_suite import extrair_dados_pdf_suite, normalizar_nup
+from sistema_policia.parser_suite import (
+    _normalizar_sem_acento,
+    extrair_dados_pdf_suite,
+    normalizar_nup,
+)
 from sistema_policia.services.alertas import limpar_alertas_processo_concluido
 from sistema_policia.services.despachos import (
     fechar_despachos_abertos_do_processo,
@@ -105,6 +109,195 @@ def _resolver_origem_setor(
     if row is None:
         raise ValueError("Setor de origem não encontrado.")
     return int(row["id"]), str(row["nome"])
+
+
+_SETOR_STOPWORDS = frozenset(
+    {
+        "setor",
+        "policia",
+        "civil",
+        "ceara",
+        "estado",
+        "geral",
+        "divisao",
+        "nucleo",
+        "coordenadoria",
+        "departamento",
+        "gabinete",
+        "secretaria",
+        "orgao",
+        "unidade",
+        "para",
+        "pela",
+        "pelo",
+    }
+)
+
+
+def _contem_termo_limite(texto_norm: str, termo_norm: str) -> bool:
+    if not texto_norm or not termo_norm:
+        return False
+    return bool(re.search(r"(?<![a-z0-9])" + re.escape(termo_norm) + r"(?![a-z0-9])", texto_norm))
+
+
+def _tokens_distintivos(texto_norm: str, *, min_len: int = 4, stopwords: frozenset[str] = _SETOR_STOPWORDS) -> list[str]:
+    return [t for t in re.findall(r"[a-z0-9]+", texto_norm) if len(t) >= min_len and t not in stopwords]
+
+
+def sugerir_origem_setor(
+    conn: sqlite3.Connection,
+    *,
+    orgao_origem: str = "",
+    interessado: str = "",
+    texto_extraido: str = "",
+) -> int | None:
+    """Sugere automaticamente o ID do setor cadastrado que melhor corresponde à origem do PDF."""
+    setores = conn.execute(
+        "SELECT id, nome, sigla FROM setores_destino WHERE ativo = 1 ORDER BY ordem ASC, nome ASC"
+    ).fetchall()
+    if not setores:
+        return None
+
+    orgao_norm = _normalizar_sem_acento(orgao_origem)
+    inter_norm = _normalizar_sem_acento(interessado)
+    amostra = texto_extraido[:2000] if texto_extraido else ""
+    amostra_norm = _normalizar_sem_acento(amostra[:1500])
+
+    trechos_de: list[str] = []
+    for m_de in re.finditer(r"(?:^|\n)\s*De\s*:\s*([^\n]{2,120})", amostra, re.IGNORECASE):
+        trechos_de.append(m_de.group(1))
+    for m_ori in re.finditer(r"\boriund[oa]\s+d[aeo]\s+([^\n,.;]{2,80})", amostra, re.IGNORECASE):
+        trechos_de.append(m_ori.group(1))
+    trechos_de_norm = _normalizar_sem_acento(" ".join(trechos_de))
+
+    melhor_id: int | None = None
+    melhor_chave: tuple[int, int] = (0, 0)
+
+    for s in setores:
+        nome_norm = _normalizar_sem_acento(str(s["nome"] or ""))
+        sigla_norm = _normalizar_sem_acento(str(s["sigla"] or ""))
+        score = 0
+
+        if len(nome_norm) >= 3 and _contem_termo_limite(orgao_norm, nome_norm):
+            score += 100
+        elif len(sigla_norm) >= 2 and _contem_termo_limite(orgao_norm, sigla_norm):
+            score += 90
+
+        if (len(nome_norm) >= 3 and (_contem_termo_limite(inter_norm, nome_norm) or _contem_termo_limite(trechos_de_norm, nome_norm))) or (
+            len(sigla_norm) >= 2 and (_contem_termo_limite(inter_norm, sigla_norm) or _contem_termo_limite(trechos_de_norm, sigla_norm))
+        ):
+            score += 70
+
+        tokens_nome = _tokens_distintivos(nome_norm, min_len=4, stopwords=_SETOR_STOPWORDS)
+        if tokens_nome and orgao_norm and all(_contem_termo_limite(orgao_norm, tk) for tk in tokens_nome):
+            score += 60
+
+        if (len(nome_norm) >= 3 and _contem_termo_limite(amostra_norm, nome_norm)) or (
+            len(sigla_norm) >= 2 and _contem_termo_limite(amostra_norm, sigla_norm)
+        ):
+            score += 45
+
+        if score >= 45:
+            chave = (score, len(nome_norm) + len(sigla_norm))
+            if chave > melhor_chave:
+                melhor_chave = chave
+                melhor_id = int(s["id"])
+
+    return melhor_id
+
+
+_ETIQUETA_STOPWORDS = frozenset({"para", "com", "sem", "dos", "das", "por", "nao"})
+_DOMINIO_ETIQUETAS: list[tuple[tuple[str, ...], tuple[str, ...]]] = [
+    (
+        ("judicial", "mp"),
+        ("judicial", "ministerio publico", "habeas corpus", "citacao", "intimacao", "vara", "juizado", "mandado", "tjce", "poder judiciario", "mpce"),
+    ),
+    (
+        ("pessoal", "remocao", "designacao", "lotacao"),
+        ("pessoal", "remocao", "designacao", "lotacao", "exoneracao", "nomeacao", "posse", "servidor", "movimentacao"),
+    ),
+    (
+        ("readaptacao", "saude"),
+        ("readaptacao", "saude", "laudo medico", "laudo pericial", "issec", "dipem", "pericia medica", "atestado", "junta medica"),
+    ),
+    (
+        ("ferias", "licenca"),
+        ("ferias", "licenca", "afastamento", "abono"),
+    ),
+    (
+        ("contrato", "licitacao"),
+        ("contrato", "licitacao", "pregao", "aditivo", "convenio", "gestao contratual", "dispensa de licitacao"),
+    ),
+    (
+        ("corregedoria", "pad"),
+        ("corregedoria", "pad", "sindicancia", "disciplinar", "cgd", "processo administrativo disciplinar"),
+    ),
+]
+
+
+def sugerir_etiquetas_para_pdf(
+    conn: sqlite3.Connection,
+    *,
+    assunto: str = "",
+    interessado: str = "",
+    trecho: str = "",
+    texto_extraido: str = "",
+    eh_hc: bool = False,
+    origem_tipo: str = "",
+) -> list[int]:
+    """Sugere até 3 etiquetas personalizadas/padrão relevantes para o documento, sem incluir 'Outros'."""
+    etiquetas = conn.execute(
+        """
+        SELECT id, nome
+        FROM etiquetas
+        WHERE ativo = 1 AND sistema = 0 AND lower(nome) != 'outros'
+        ORDER BY ordem ASC, nome ASC
+        """
+    ).fetchall()
+    if not etiquetas:
+        return []
+
+    assunto_norm = _normalizar_sem_acento(assunto)
+    inter_trecho_norm = _normalizar_sem_acento(f"{interessado} {trecho}")
+    corpo_norm = _normalizar_sem_acento(texto_extraido[:6000] if texto_extraido else "")
+
+    pontuadas: list[tuple[int, int]] = []
+    for idx, et in enumerate(etiquetas):
+        et_id = int(et["id"])
+        nome_norm = _normalizar_sem_acento(str(et["nome"] or ""))
+        tokens = _tokens_distintivos(nome_norm, min_len=3, stopwords=_ETIQUETA_STOPWORDS)
+        score = 0
+
+        for texto_parte, peso in ((assunto_norm, 3), (inter_trecho_norm, 2), (corpo_norm, 1)):
+            if not texto_parte:
+                continue
+            if nome_norm and _contem_termo_limite(texto_parte, nome_norm):
+                score += 4 * peso
+            for tk in tokens:
+                if _contem_termo_limite(texto_parte, tk):
+                    score += 2 * peso
+
+        for gatilhos_nome, sinonimos in _DOMINIO_ETIQUETAS:
+            if any(_contem_termo_limite(nome_norm, g) for g in gatilhos_nome):
+                for texto_parte, peso in ((assunto_norm, 3), (inter_trecho_norm, 2), (corpo_norm, 1)):
+                    if texto_parte and any(_contem_termo_limite(texto_parte, sin) for sin in sinonimos):
+                        score += 2 * peso
+
+        if eh_hc and (_contem_termo_limite(nome_norm, "judicial") or _contem_termo_limite(nome_norm, "mp")):
+            score += 10
+
+        if _contem_termo_limite(nome_norm, "oficio") and _contem_termo_limite(nome_norm, "externo"):
+            if _contem_termo_limite(assunto_norm, "oficio externo") or _contem_termo_limite(inter_trecho_norm, "oficio externo") or (
+                origem_tipo == "EXTERNA"
+                and (_contem_termo_limite(assunto_norm, "oficio") or _contem_termo_limite(inter_trecho_norm, "oficio"))
+            ):
+                score += 6
+
+        if score > 0:
+            pontuadas.append((-score, idx, et_id))
+
+    pontuadas.sort()
+    return [item[2] for item in pontuadas[:3]]
 
 
 def _registrar_historico_responsavel(
@@ -696,21 +889,40 @@ def receber_pdfs(
             eh_hc = _parse_bool_flag(dados_comuns.get("eh_hc"), default=extraido.eh_hc)
         if eh_hc:
             prioridade = "URGENTE"
-        origem_tipo = _normalizar_origem_tipo(dados_comuns.get("origem_tipo"))
-        origem_setor_id, origem_setor_nome = _resolver_origem_setor(
-            conn, dados_comuns.get("origem_setor_id")
-        )
+        origem_tipo_manual = _normalizar_origem_tipo(dados_comuns.get("origem_tipo"))
+        origem_tipo = origem_tipo_manual or extraido.origem_tipo_sugerido
+        if dados_comuns.get("origem_setor_id") not in (None, "", 0, "0"):
+            origem_setor_id, origem_setor_nome = _resolver_origem_setor(
+                conn, dados_comuns.get("origem_setor_id")
+            )
+        else:
+            sug_setor_id = sugerir_origem_setor(
+                conn,
+                orgao_origem=orgao_origem,
+                interessado=interessado,
+                texto_extraido=extraido.texto_extraido,
+            )
+            origem_setor_id, origem_setor_nome = _resolver_origem_setor(conn, sug_setor_id)
 
         prazo_informado = _validar_prazo(dados_comuns.get("prazo"))
         prazo = prazo_informado if prazo_informado else (extraido.prazo_sugerido or None)
         observacao = (dados_comuns.get("observacao") or "").strip()
 
         etiqueta_ids_raw = dados_comuns.get("etiqueta_ids")
-        etiqueta_ids: list[int] | None = (
-            [int(eid) for eid in etiqueta_ids_raw if str(eid).isdigit()]
-            if isinstance(etiqueta_ids_raw, (list, tuple))
-            else None
-        )
+        if isinstance(etiqueta_ids_raw, (list, tuple)):
+            etiqueta_ids: list[int] | None = [
+                int(eid) for eid in etiqueta_ids_raw if str(eid).isdigit()
+            ]
+        else:
+            etiqueta_ids = sugerir_etiquetas_para_pdf(
+                conn,
+                assunto=assunto,
+                interessado=interessado,
+                trecho=extraido.trecho_sugerido,
+                texto_extraido=extraido.texto_extraido,
+                eh_hc=eh_hc,
+                origem_tipo=origem_tipo,
+            )
         etiqueta_outros_texto = (dados_comuns.get("etiqueta_outros_texto") or "").strip()
 
         resp_id_raw = dados_comuns.get("responsavel_id")

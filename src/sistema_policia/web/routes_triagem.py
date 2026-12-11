@@ -20,6 +20,8 @@ from sistema_policia.services.processos import (
     obter_processo_detalhe,
     receber_pdfs,
     sugerir_analista_menor_carga,
+    sugerir_etiquetas_para_pdf,
+    sugerir_origem_setor,
 )
 from sistema_policia.web.deps import (
     _formatar_data_br,
@@ -233,7 +235,7 @@ async def triagem_upload(
     dados_manuais = {
         "nup": nup_manual,
         "resumo_gabinete": resumo_gabinete if modo_norm == "unitario" else "",
-        "etiqueta_ids": etiqueta_ids if modo_norm == "unitario" else [],
+        "etiqueta_ids": etiqueta_ids if modo_norm == "unitario" else None,
         "etiqueta_outros_texto": etiqueta_outros_texto if modo_norm == "unitario" else "",
         "categoria_interna": categoria_interna,
         "prioridade": prioridade_manual,
@@ -515,6 +517,22 @@ async def api_preview_pdf(
     for it in semelhantes:
         it["prazo_br"] = _formatar_data_br(it.get("prazo"))
 
+    origem_setor_sugerido = sugerir_origem_setor(
+        conn,
+        orgao_origem=extraido.orgao_origem,
+        interessado=extraido.interessado,
+        texto_extraido=extraido.texto_extraido,
+    )
+    etiquetas_sugeridas = sugerir_etiquetas_para_pdf(
+        conn,
+        assunto=extraido.assunto,
+        interessado=extraido.interessado,
+        trecho=extraido.trecho_sugerido,
+        texto_extraido=extraido.texto_extraido,
+        eh_hc=extraido.eh_hc,
+        origem_tipo=extraido.origem_tipo_sugerido,
+    )
+
     return JSONResponse(
         {
             "nup": extraido.nup or "",
@@ -525,6 +543,9 @@ async def api_preview_pdf(
             "nivel_acesso": extraido.nivel_acesso,
             "prioridade_sugerida": extraido.prioridade_sugerida,
             "eh_hc": extraido.eh_hc,
+            "origem_tipo_sugerido": extraido.origem_tipo_sugerido,
+            "origem_setor_id_sugerido": origem_setor_sugerido,
+            "etiqueta_ids_sugeridas": etiquetas_sugeridas,
             "prazo_sugerido": extraido.prazo_sugerido,
             "trecho_sugerido": extraido.trecho_sugerido,
             "num_paginas": extraido.num_paginas,

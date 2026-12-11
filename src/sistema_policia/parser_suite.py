@@ -6,11 +6,13 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pymupdf as fitz
 
@@ -21,6 +23,27 @@ _NUP_DIGITOS_RE = re.compile(r"(?<!\d)(\d{5})(\d{6})(\d{4})(\d{2})(?!\d)")
 _DATA_HORA_SUITE_RE = re.compile(r"\b(\d{2}/\d{2}/\d{4})(?:\s+(?:às|as)?\s*(\d{2}:\d{2}))?\b", re.IGNORECASE)
 _DATA_BR_RE = re.compile(r"\b(\d{2})/(\d{2})/(\d{4})\b")
 _PRAZO_TEXTO_RE = re.compile(r"\bPrazo\s*:?\s*(\d{2}/\d{2}/\d{4})\b", re.IGNORECASE)
+_PRAZO_CONTEXTO_DATA_RE = re.compile(
+    r"\b(?:"
+    r"prazo(?:\s+(?:final|m[áa]ximo|improrrog[áa]vel|limite))?(?:\s+(?:de|at[ée]|em|para))?"
+    r"|vence(?:\s+em)?"
+    r"|vencimento(?:\s+em)?"
+    r"|devolu[çc][ãa]o\s+at[ée]"
+    r"|resposta(?:\s+(?:at[ée]|em|para))?"
+    r"|no\s+m[áa]ximo\s+at[ée]"
+    r"|(?:responder|informar|cumprir|encaminhar|devolver)\s+at[ée]"
+    r"|at[ée]\s+o\s+dia"
+    r")\s*:?\s*(\d{2}/\d{2}/\d{4})\b",
+    re.IGNORECASE,
+)
+_PRAZO_RELATIVO_RE = re.compile(
+    r"\b(?:no\s+prazo(?:\s+(?:m[áa]ximo|improrrog[áa]vel))?\s+de"
+    r"|prazo\s+(?:improrrog[áa]vel|m[áa]ximo)\s+de"
+    r"|em\s+at[ée])\s+(\d{1,3})\s*(?:\([^)]{1,35}\)\s*)?"
+    r"(horas?|dias?(?:\s+[úu]teis)?)\b",
+    re.IGNORECASE,
+)
+_ASSUNTO_INTERNO_RE = re.compile(r"(?:^|\n)\s*Assunto\s*:\s*([^\n]{5,180})", re.IGNORECASE)
 _HC_FRASE_RE = re.compile(r"\bhabeas[\s\-]+corpus\b", re.IGNORECASE)
 _HC_SIGLA_RE = re.compile(
     r"\bH\.?\s*C\.?\s*(?:n[º°o\.]*|crim|c[íi]vel|preventiv|repressiv|liberat[óo]ri|\d{3,})",
@@ -64,6 +87,167 @@ class DadosExtraidosPDF:
     usou_ocr: bool = False
     origem_layout: str = "DESCONHECIDO"
     eh_hc: bool = False
+    origem_tipo_sugerido: str = ""
+
+
+def _normalizar_sem_acento(texto: str) -> str:
+    if not texto:
+        return ""
+    nfkd = unicodedata.normalize("NFKD", texto)
+    sem_acento = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", sem_acento).strip().lower()
+
+
+def _contem_marcador_palavra(texto_norm: str, termos: tuple[str, ...]) -> bool:
+    for termo in termos:
+        padrao = r"(?<![a-z0-9])" + re.escape(termo) + r"(?![a-z0-9])"
+        if re.search(padrao, texto_norm):
+            return True
+    return False
+
+
+_ORGAOS_EXTERNOS_TERMOS: tuple[str, ...] = (
+    "sspds",
+    "seplag",
+    "sefaz",
+    "pge",
+    "cge",
+    "casa civil",
+    "sesa",
+    "seduc",
+    "sap",
+    "pmce",
+    "cbmce",
+    "pefoce",
+    "detran",
+    "prefeitura",
+    "ministerio",
+    "tribunal",
+    "justica",
+    "defensoria",
+    "procuradoria",
+    "assembleia",
+    "alece",
+    "camara",
+    "secretaria",
+    "superintendencia",
+    "policia militar",
+    "policia federal",
+    "policia rodoviaria",
+    "corpo de bombeiros",
+    "vara",
+)
+
+_PCCE_ORGAO_TERMOS: tuple[str, ...] = (
+    "pcce",
+    "policia civil",
+    "delegacia",
+    "gabdg",
+    "depaf",
+    "asjur",
+    "decor",
+    "cogep",
+    "coger",
+    "dpc",
+    "dpi",
+    "dhpp",
+    "dip",
+    "dgp",
+    "drco",
+    "dctd",
+    "cepol",
+)
+
+_INTERESSADO_EXTERNO_TERMOS: tuple[str, ...] = (
+    "ministerio publico",
+    "mpce",
+    "mpf",
+    "tribunal de justica",
+    "tjce",
+    "poder judiciario",
+    "justica federal",
+    "vara federal",
+    "vara criminal",
+    "vara civel",
+    "juizado",
+    "juizo",
+    "defensoria publica",
+    "procuradoria",
+    "oab",
+    "prefeitura",
+    "assembleia legislativa",
+    "camara municipal",
+    "ouvidoria",
+    "sindicato",
+    "ltda",
+    "s/a",
+    "eireli",
+)
+
+_ASSUNTO_EXTERNO_TERMOS: tuple[str, ...] = (
+    "citacao",
+    "intimacao",
+    "notificacao judicial",
+    "ouvidoria",
+    "acesso a informacao",
+    "lai",
+    "oficio externo",
+    "requisicao judicial",
+    "requisicao do mp",
+)
+
+_TEXTO_INTERNO_TERMOS: tuple[str, ...] = (
+    "delegado de policia civil",
+    "delegada de policia civil",
+    "inspetor de policia",
+    "escrivao de policia",
+    "oficial investigador",
+    "matricula n",
+    "comunicacao interna",
+    "folha de informacao e despacho",
+    "readaptacao funcional",
+)
+
+
+def _detectar_origem_tipo(
+    assunto: str,
+    interessado: str,
+    orgao_origem: str,
+    texto_completo: str,
+    eh_hc: bool,
+) -> str:
+    """Infere se a demanda é INTERNA ou EXTERNA; retorna '' quando não há sinais claros."""
+    if eh_hc:
+        return "EXTERNA"
+
+    assunto_norm = _normalizar_sem_acento(assunto)
+    inter_norm = _normalizar_sem_acento(interessado)
+    orgao_norm = _normalizar_sem_acento(orgao_origem)
+    amostra_norm = _normalizar_sem_acento(texto_completo[:10000] if texto_completo else "")
+
+    menciona_pcce = bool(orgao_norm and _contem_marcador_palavra(orgao_norm, _PCCE_ORGAO_TERMOS))
+    if orgao_norm and not menciona_pcce and _contem_marcador_palavra(orgao_norm, _ORGAOS_EXTERNOS_TERMOS):
+        return "EXTERNA"
+
+    if inter_norm and _contem_marcador_palavra(inter_norm, _INTERESSADO_EXTERNO_TERMOS):
+        return "EXTERNA"
+
+    if assunto_norm and (
+        assunto_norm.startswith("judicial")
+        or _contem_marcador_palavra(assunto_norm, _ASSUNTO_EXTERNO_TERMOS)
+    ):
+        return "EXTERNA"
+
+    if assunto_norm.startswith("pessoal"):
+        return "INTERNA"
+
+    if amostra_norm and _contem_marcador_palavra(amostra_norm, _TEXTO_INTERNO_TERMOS):
+        return "INTERNA"
+
+    if menciona_pcce and "protocolo" not in orgao_norm:
+        return "INTERNA"
+
+    return ""
 
 
 def _detectar_habeas_corpus(assunto: str, texto_completo: str, filename: str = "") -> bool:
@@ -324,6 +508,57 @@ def _parsear_data_br_iso(texto: str) -> str:
         return ""
 
 
+def _somar_dias_uteis(base: date, dias_uteis: int) -> date:
+    atual = base
+    restantes = dias_uteis
+    while restantes > 0:
+        atual += timedelta(days=1)
+        if atual.weekday() < 5:
+            restantes -= 1
+    return atual
+
+
+def _extrair_prazo_sugerido(prazo_capa: str, texto_completo: str, data_abertura_suite: str = "") -> str:
+    if prazo_capa:
+        return prazo_capa
+    amostra = texto_completo[:8000] if texto_completo else ""
+    if not amostra:
+        return ""
+
+    m_prazo_txt = _PRAZO_TEXTO_RE.search(amostra)
+    if m_prazo_txt:
+        dt_iso = _parsear_data_br_iso(m_prazo_txt.group(1))
+        if dt_iso:
+            return dt_iso
+
+    m_ctx = _PRAZO_CONTEXTO_DATA_RE.search(amostra)
+    if m_ctx:
+        dt_iso = _parsear_data_br_iso(m_ctx.group(1))
+        if dt_iso:
+            return dt_iso
+
+    base_iso = _parsear_data_br_iso(data_abertura_suite)
+    if base_iso:
+        data_base = date.fromisoformat(base_iso)
+    else:
+        data_base = datetime.now(ZoneInfo("America/Fortaleza")).date()
+
+    for m_rel in _PRAZO_RELATIVO_RE.finditer(amostra):
+        qtd = int(m_rel.group(1))
+        unidade = _normalizar_sem_acento(m_rel.group(2))
+        if "hora" in unidade:
+            if 1 <= qtd <= 72:
+                dias = max(1, (qtd + 23) // 24)
+                return (data_base + timedelta(days=dias)).isoformat()
+        elif "dia" in unidade:
+            if 1 <= qtd <= 30:
+                if "util" in unidade or "uteis" in unidade:
+                    return _somar_dias_uteis(data_base, qtd).isoformat()
+                return (data_base + timedelta(days=qtd)).isoformat()
+
+    return ""
+
+
 def _limitar_trecho(texto: str, max_chars: int = 220) -> str:
     limpo = re.sub(r"\s+", " ", texto).strip()
     if len(limpo) <= max_chars:
@@ -332,7 +567,7 @@ def _limitar_trecho(texto: str, max_chars: int = 220) -> str:
     return (corte or limpo[:max_chars]).rstrip(",.;:") + "..."
 
 
-def _extrair_trecho_sugerido(textos_paginas: list[str], origem_layout: str) -> str:
+def _extrair_trecho_sugerido(textos_paginas: list[str], origem_layout: str, assunto_suite: str = "") -> str:
     """Extrai um parágrafo/frase relevante inicial do documento para ajudar a triagem."""
     if not textos_paginas:
         return ""
@@ -347,41 +582,72 @@ def _extrair_trecho_sugerido(textos_paginas: list[str], origem_layout: str) -> s
     # 2. Procura linhas indicativas de requerimento / objeto
     for linha in texto_alvo.splitlines():
         limpa = _limpar_linha(linha)
-        low = limpa.lower()
-        if any(low.startswith(p) for p in ("requerimento -", "objeto:", "solicitação:", "solicitacao:", "referência:")):
+        low = _normalizar_sem_acento(limpa)
+        if any(low.startswith(p) for p in ("requerimento -", "objeto:", "solicitacao:", "referencia:")):
             return _limitar_trecho(limpa)
 
-    # 3. Primeiro parágrafo substancial que não seja cabeçalho/rodapé padrão
+    # 3. Primeiro parágrafo substancial que não seja cabeçalho/rodapé/saudação
     ignorar_prefixos = (
         "nup ",
         "p.",
         "folha de ",
         "termo de encaminhamento",
-        "pcce - polícia",
-        "polícia civil",
-        "ceará",
+        "comunicacao interna",
+        "memorando",
+        "oficio n",
+        "pcce - policia",
+        "policia civil",
+        "ceara",
         "governo do estado",
-        "rua do rosário",
+        "rua do rosario",
         "fone:",
         "documento assinado",
         "a autenticidade",
         "https://",
+        "acesse o processo",
+        "codigo verificador",
         "interessado:",
         "assunto:",
         "de:",
         "para:",
         "data:",
         "outlook",
+        "a sua excelencia",
+        "ao excelentissimo",
+        "a excelentissima",
+        "ilustrissimo",
+        "senhor ",
+        "senhora ",
+        "coordenador",
+        "delegado geral",
+        "delegado-geral",
+        "ref.",
+        "referente ao nup",
     )
-    blocos = re.split(r"\n\s*\n", texto_alvo)
-    for bloco in blocos:
-        limpo = re.sub(r"\s+", " ", bloco).strip()
-        low = limpo.lower()
-        if len(limpo) < 35:
+    buf: list[str] = []
+    for raw_line in texto_alvo.splitlines():
+        limpa = _limpar_linha(raw_line)
+        low = _normalizar_sem_acento(limpa)
+        if not limpa or any(low.startswith(pref) for pref in ignorar_prefixos):
+            if buf:
+                cand = " ".join(buf).strip()
+                if len(cand) >= 45:
+                    return _limitar_trecho(cand)
+                buf = []
             continue
-        if any(low.startswith(pref) for pref in ignorar_prefixos):
-            continue
-        return _limitar_trecho(limpo)
+        buf.append(limpa)
+    if buf:
+        cand = " ".join(buf).strip()
+        if len(cand) >= 45:
+            return _limitar_trecho(cand)
+
+    # 4. Fallback: linha interna "Assunto: ..." quando diferente do assunto genérico da capa
+    assunto_suite_norm = _normalizar_sem_acento(assunto_suite)
+    for m_ass in _ASSUNTO_INTERNO_RE.finditer(texto_alvo):
+        valor = _limpar_linha(m_ass.group(1))
+        valor_norm = _normalizar_sem_acento(valor)
+        if len(valor) >= 10 and valor_norm != assunto_suite_norm:
+            return _limitar_trecho(valor)
 
     return ""
 
@@ -576,14 +842,25 @@ def extrair_dados_pdf_suite(pdf_bytes: bytes, filename: str = "") -> DadosExtrai
             if res_nome:
                 nup_fmt, nup_dig = res_nome
 
-        prazo_sugerido = parcial.prazo_sugerido
-        if not prazo_sugerido:
-            m_prazo_txt = _PRAZO_TEXTO_RE.search(texto_completo[:4000])
-            if m_prazo_txt:
-                prazo_sugerido = _parsear_data_br_iso(m_prazo_txt.group(1))
-        trecho_sugerido = _extrair_trecho_sugerido(textos_paginas, parcial.origem_layout)
+        prazo_sugerido = _extrair_prazo_sugerido(
+            parcial.prazo_sugerido,
+            texto_completo,
+            parcial.data_abertura_suite,
+        )
+        trecho_sugerido = _extrair_trecho_sugerido(
+            textos_paginas,
+            parcial.origem_layout,
+            assunto_suite=parcial.assunto,
+        )
         eh_hc = _detectar_habeas_corpus(parcial.assunto, texto_completo, filename)
         prioridade_sugerida = "URGENTE" if eh_hc else parcial.prioridade_sugerida
+        origem_tipo_sugerido = _detectar_origem_tipo(
+            parcial.assunto,
+            parcial.interessado,
+            parcial.orgao_origem,
+            texto_completo,
+            eh_hc,
+        )
 
         return DadosExtraidosPDF(
             nup=nup_fmt,
@@ -603,6 +880,7 @@ def extrair_dados_pdf_suite(pdf_bytes: bytes, filename: str = "") -> DadosExtrai
             usou_ocr=usou_ocr,
             origem_layout=parcial.origem_layout,
             eh_hc=eh_hc,
+            origem_tipo_sugerido=origem_tipo_sugerido,
         )
     finally:
         doc.close()

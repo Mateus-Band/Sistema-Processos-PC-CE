@@ -186,6 +186,7 @@
     var ultimoInteressado = "";
     var ultimoNup = "";
     var unitSemTimer = null;
+    var resumoAutoPreenchido = false;
     var confirmarInput = document.getElementById("unit_confirmar_atualizacao");
     var btnSubmitUnit = document.getElementById("btn-unitario-submit");
     var formUnit = document.getElementById("form-unitario");
@@ -205,14 +206,19 @@
       btnTrechoUnit.addEventListener("click", function () {
         if (ultimoTrecho) {
           resumoUnit.value = ultimoTrecho;
+          resumoAutoPreenchido = false;
           resumoUnit.focus();
           resumoUnit.dispatchEvent(new Event("input"));
         }
       });
     }
 
-    if (resumoUnit && unitSemBox) {
-      resumoUnit.addEventListener("input", function () {
+    if (resumoUnit) {
+      resumoUnit.addEventListener("input", function (evt) {
+        if (evt && evt.isTrusted) {
+          resumoAutoPreenchido = false;
+        }
+        if (!unitSemBox) return;
         clearTimeout(unitSemTimer);
         var txt = resumoUnit.value.trim();
         if (txt.length < 3 && !ultimoAssunto && !ultimoInteressado) {
@@ -237,10 +243,13 @@
         URL.revokeObjectURL(lastBlobUrl);
         lastBlobUrl = null;
       }
+      ultimoTrecho = "";
       ultimoAssunto = "";
       ultimoInteressado = "";
       ultimoNup = "";
+      resumoAutoPreenchido = false;
       if (formUnit) formUnit.reset();
+      if (resumoUnit) resumoUnit.value = "";
       if (confirmarInput) confirmarInput.value = "0";
       if (unitRelInputs) unitRelInputs.innerHTML = "";
       if (unitSemBox) {
@@ -260,9 +269,18 @@
       if (hcHint) hcHint.style.display = "none";
       var origemSetorEl = document.getElementById("unit_origem_setor_id");
       if (origemSetorEl) origemSetorEl.value = "";
+      var tagPickerReset = document.querySelector("#form-unitario .tag-picker");
+      if (tagPickerReset) {
+        tagPickerReset.querySelectorAll('input[type="checkbox"]').forEach(function (cb) {
+          cb.checked = false;
+        });
+        tagPickerReset.dispatchEvent(new Event("change"));
+      }
+      var segUnitReset = document.querySelector("#form-unitario .segmented-toggle");
       document.querySelectorAll('#form-unitario input[name="origem_tipo"]').forEach(function (rb) {
         rb.checked = false;
       });
+      sincronizarSegmentedGroup(segUnitReset);
       if (btnSubmitUnit) {
         btnSubmitUnit.disabled = false;
         btnSubmitUnit.textContent = "Catalogar Processo";
@@ -308,9 +326,6 @@
           if (statusEl) statusEl.textContent = data.erro || "Falha ao ler PDF.";
           return;
         }
-        if (statusEl) {
-          statusEl.textContent = "PDF lido (" + data.num_paginas + " pág." + (data.usou_ocr ? " via OCR" : "") + ").";
-        }
         var nupEl = document.getElementById("unit_nup");
         var assuntoEl = document.getElementById("unit_assunto_suite");
         var prioEl = document.getElementById("unit_prioridade");
@@ -331,15 +346,36 @@
             prioEl.value = data.prioridade_sugerida;
           }
         }
-        if (data.origem_tipo_existente) {
-          document.querySelectorAll('#form-unitario input[name="origem_tipo"]').forEach(function (rb) {
-            rb.checked = rb.value === data.origem_tipo_existente;
-          });
-        }
+        var origemEscolhida = data.origem_tipo_existente || data.origem_tipo_sugerido || "";
+        var segUnitGroup = document.querySelector("#form-unitario .segmented-toggle");
+        document.querySelectorAll('#form-unitario input[name="origem_tipo"]').forEach(function (rb) {
+          rb.checked = Boolean(origemEscolhida && rb.value === origemEscolhida);
+        });
+        sincronizarSegmentedGroup(segUnitGroup);
+
         var setorOrigemEl = document.getElementById("unit_origem_setor_id");
-        if (setorOrigemEl && data.origem_setor_id_existente) {
-          setorOrigemEl.value = String(data.origem_setor_id_existente);
+        var setorSug = data.origem_setor_id_existente || data.origem_setor_id_sugerido || "";
+        if (setorOrigemEl) {
+          setorOrigemEl.value = setorSug ? String(setorSug) : "";
         }
+
+        var tagsAlvo =
+          data.etiqueta_ids_existentes && data.etiqueta_ids_existentes.length
+            ? data.etiqueta_ids_existentes
+            : data.etiqueta_ids_sugeridas || [];
+        var tagSet = new Set(tagsAlvo.map(String));
+        var tagPickerUnit = document.querySelector("#form-unitario .tag-picker");
+        if (tagPickerUnit) {
+          tagPickerUnit.querySelectorAll('input[type="checkbox"]').forEach(function (cb) {
+            cb.checked = tagSet.has(String(cb.value));
+          });
+          tagPickerUnit.dispatchEvent(new Event("change"));
+        }
+        var unitOutrosEl = document.getElementById("unit_outros_texto");
+        if (unitOutrosEl && data.etiqueta_outros_existente && !unitOutrosEl.value) {
+          unitOutrosEl.value = data.etiqueta_outros_existente;
+        }
+
         if (prazoEl) {
           var isoVal = data.prazo_sugerido || data.prazo_existente || "";
           prazoEl.value = isoParaBr(isoVal);
@@ -351,8 +387,28 @@
         ultimoAssunto = data.assunto || "";
         ultimoInteressado = data.interessado || "";
         ultimoNup = data.nup || "";
+        if (!data.ja_catalogado && data.trecho_sugerido && resumoUnit && (!resumoUnit.value.trim() || resumoAutoPreenchido)) {
+          resumoUnit.value = data.trecho_sugerido;
+          resumoAutoPreenchido = true;
+        }
         if (btnTrechoUnit) {
           btnTrechoUnit.style.display = ultimoTrecho ? "inline-flex" : "none";
+        }
+        if (statusEl) {
+          var detectados = [];
+          if (data.eh_hc) detectados.push("HC");
+          if (origemEscolhida) detectados.push("Demanda " + (origemEscolhida === "INTERNA" ? "Interna" : "Externa"));
+          if (setorSug) detectados.push("Origem");
+          if (tagsAlvo.length) detectados.push("Etiquetas");
+          if (data.prazo_sugerido || data.prazo_existente) detectados.push("Prazo");
+          if (!data.ja_catalogado && data.trecho_sugerido) detectados.push("Resumo");
+          statusEl.textContent =
+            "PDF lido (" +
+            data.num_paginas +
+            " pág." +
+            (data.usou_ocr ? " via OCR" : "") +
+            ")" +
+            (detectados.length ? " • Detectado: " + detectados.join(", ") + " (edite se necessário)." : ".");
         }
         if (unitSemBox) {
           renderizarSemelhantes({
@@ -1327,6 +1383,23 @@
     recarregar(false, true);
   }
 
+  function sincronizarSegmentedGroup(container) {
+    if (!container) return;
+    container.querySelectorAll(".segmented-opt").forEach(function (opt) {
+      var rb = opt.querySelector('input[type="radio"]');
+      opt.classList.toggle("is-selected", Boolean(rb && rb.checked));
+    });
+  }
+
+  function iniciarSegmentedToggles() {
+    document.querySelectorAll(".segmented-toggle").forEach(function (group) {
+      sincronizarSegmentedGroup(group);
+      group.addEventListener("change", function () {
+        sincronizarSegmentedGroup(group);
+      });
+    });
+  }
+
   function iniciarControlesHC() {
     document.querySelectorAll("[data-hc-prio-target]").forEach(function (chk) {
       chk.addEventListener("change", function () {
@@ -1347,6 +1420,7 @@
     iniciarSSE();
     iniciarAbas();
     iniciarTagPickers();
+    iniciarSegmentedToggles();
     iniciarDropzoneLote();
     iniciarPreviewUnitario();
     iniciarControlesHC();

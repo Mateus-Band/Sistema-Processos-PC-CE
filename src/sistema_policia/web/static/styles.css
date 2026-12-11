@@ -963,7 +963,7 @@ textarea {
 .segmented-toggle {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  gap: 10px;
 }
 
 .segmented-opt {
@@ -971,18 +971,25 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 8px 12px;
-  border: 1.5px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface-alt);
+  gap: 8px;
+  width: 100%;
+  padding: 11px 16px;
+  border: 2px solid #cbd5ce;
+  border-radius: var(--radius);
+  background: #ffffff;
   color: var(--navy-dark);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
   cursor: pointer;
   margin: 0;
   user-select: none;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
+}
+
+.segmented-opt:hover {
+  background: #f4faf5;
+  border-color: var(--navy);
 }
 
 .segmented-opt input[type="radio"] {
@@ -998,16 +1005,18 @@ textarea {
   outline-offset: 2px;
 }
 
-.segmented-opt.opt-interna:has(input:checked) {
-  background: var(--navy);
-  border-color: var(--navy-dark);
-  color: #fff;
+.segmented-opt:has(input:checked),
+.segmented-opt.is-selected {
+  background: var(--navy-dark);
+  border-color: var(--gold);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(20, 80, 38, 0.18);
 }
 
-.segmented-opt.opt-externa:has(input:checked) {
-  background: #9a6e17;
-  border-color: #7c580f;
-  color: #fff;
+.segmented-opt:has(input:checked):hover,
+.segmented-opt.is-selected:hover {
+  background: var(--navy-hover);
+  border-color: var(--gold);
 }
 
 .hc-toggle-box {
