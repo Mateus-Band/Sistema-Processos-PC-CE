@@ -83,7 +83,7 @@ def avaliar_alertas_ativos_usuario(
     procs = conn.execute(
         """
         SELECT
-            p.id, p.nup, p.assunto, p.resumo_gabinete, p.prioridade, p.status,
+            p.id, p.nup, p.assunto, p.resumo_gabinete, p.prioridade, p.eh_hc, p.status,
             p.prazo, p.responsavel_id, p.criado_em,
             COALESCE(r.nome_completo, '') AS responsavel_nome
         FROM processos p
@@ -110,29 +110,40 @@ def avaliar_alertas_ativos_usuario(
         nivel = ""
         msg = ""
         prioridade = str(p["prioridade"] or "NORMAL")
+        eh_hc = bool(p["eh_hc"])
 
         if eh_responsavel:
             if diff_days is not None and diff_days <= 2:
                 nivel = "CRITICO" if diff_days <= 1 else "AVISO"
                 msg = _descrever_prazo_alerta(diff_days, prazo_str)
-                if prioridade == "URGENTE":
+                if eh_hc:
+                    nivel = "CRITICO"
+                    msg += " • Habeas Corpus (HC)"
+                elif prioridade == "URGENTE":
                     nivel = "CRITICO"
                     msg += " • Processo URGENTE"
-            elif prioridade == "URGENTE":
+            elif eh_hc or prioridade == "URGENTE":
                 nivel = "CRITICO"
+                prefixo_urg = "Habeas Corpus (HC)" if eh_hc else "Processo URGENTE"
                 msg = (
-                    f"Processo URGENTE aguardando tratamento ({_descrever_prazo_alerta(diff_days, prazo_str)})"
+                    f"{prefixo_urg} aguardando tratamento ({_descrever_prazo_alerta(diff_days, prazo_str)})"
                     if diff_days is not None
-                    else "Processo URGENTE sem prazo definido — atenção imediata"
+                    else f"{prefixo_urg} sem prazo definido — atenção imediata"
                 )
         elif eh_adm_mon:
             # ADM recebe alerta apenas quando vence hoje (== 0) ou já está atrasado (< 0), ou URGENTE parado > 24h
             if diff_days is not None and diff_days <= 0:
                 nivel = "CRITICO"
                 msg = _descrever_prazo_alerta(diff_days, prazo_str)
-            elif prioridade == "URGENTE" and diff_days is None and str(p["criado_em"] or "") <= limite_24h_iso:
+                if eh_hc:
+                    msg += " • Habeas Corpus (HC)"
+            elif (eh_hc or prioridade == "URGENTE") and diff_days is None and str(p["criado_em"] or "") <= limite_24h_iso:
                 nivel = "CRITICO"
-                msg = "Processo URGENTE aberto há mais de 24h sem prazo definido"
+                msg = (
+                    "Habeas Corpus (HC) aberto há mais de 24h sem prazo definido"
+                    if eh_hc
+                    else "Processo URGENTE aberto há mais de 24h sem prazo definido"
+                )
 
         if not nivel:
             continue
@@ -145,7 +156,9 @@ def avaliar_alertas_ativos_usuario(
 
         resumo = str(p["resumo_gabinete"] or p["assunto"] or "")
         titulo_prefix = "Atenção ao Prazo (Chefia)" if eh_adm_mon else "Alerta de Prazo"
-        if prioridade == "URGENTE" and (diff_days is None or diff_days > 1):
+        if eh_hc:
+            titulo_prefix = f"[HC] {titulo_prefix}"
+        elif prioridade == "URGENTE" and (diff_days is None or diff_days > 1):
             titulo_prefix = "Processo URGENTE"
         alertas.append(
             {
@@ -156,6 +169,7 @@ def avaliar_alertas_ativos_usuario(
                 "nup": str(p["nup"]),
                 "resumo": resumo,
                 "prioridade": prioridade,
+                "eh_hc": eh_hc,
                 "nivel": nivel,
                 "titulo": f"{titulo_prefix}: {p['nup']}",
                 "mensagem": msg,
@@ -173,7 +187,7 @@ def avaliar_alertas_ativos_usuario(
         SELECT
             d.id AS despacho_id, d.processo_id, d.setor_nome_snapshot, d.anotacao,
             d.prazo_retorno, d.despachado_por_id,
-            p.nup, p.resumo_gabinete, p.assunto, p.prioridade, p.responsavel_id,
+            p.nup, p.resumo_gabinete, p.assunto, p.prioridade, p.eh_hc, p.responsavel_id,
             COALESCE(r.nome_completo, ud.nome_completo, '') AS responsavel_nome
         FROM despachos_externos d
         JOIN processos p ON p.id = d.processo_id
@@ -230,8 +244,9 @@ def avaliar_alertas_ativos_usuario(
                 "nup": str(d["nup"]),
                 "resumo": str(d["resumo_gabinete"] or d["assunto"] or ""),
                 "prioridade": str(d["prioridade"] or "NORMAL"),
+                "eh_hc": bool(d["eh_hc"]),
                 "nivel": nivel,
-                "titulo": f"Retorno de Despacho: {d['nup']} ({setor_nome})",
+                "titulo": f"{'[HC] ' if d['eh_hc'] else ''}Retorno de Despacho: {d['nup']} ({setor_nome})",
                 "mensagem": msg,
                 "prazo": prazo_str,
                 "dias_restantes": diff_days,
@@ -243,6 +258,7 @@ def avaliar_alertas_ativos_usuario(
 
     alertas.sort(
         key=lambda a: (
+            0 if a.get("eh_hc") else 1,
             0 if a["nivel"] == "CRITICO" else 1,
             a["dias_restantes"] if a["dias_restantes"] is not None else 9999,
             0 if a["prioridade"] == "URGENTE" else 1,

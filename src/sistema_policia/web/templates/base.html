@@ -90,6 +90,10 @@
       </div>
       <form method="get" action="/catalogo" id="qs-form" style="margin-bottom:10px;">
         <input type="text" id="qs-input" name="q" placeholder="Digite NUP (mesmo parcial), resumo, interessado, etiqueta ou termo do PDF..." autocomplete="off">
+        <label class="text-sm" style="display:inline-flex;align-items:center;gap:6px;margin-top:6px;font-weight:500;">
+          <input type="checkbox" id="qs-incluir-concluidos" name="incluir_concluidos" value="1" style="width:auto;margin:0;">
+          Incluir concluídos
+        </label>
       </form>
       <div id="qs-results" class="qs-results">
         <p class="muted text-sm">Digite pelo menos 2 caracteres para pesquisar em todo o catálogo acessível.</p>
@@ -123,11 +127,11 @@
         </div>
 
         <div style="border-top:1px solid var(--border);padding-top:12px;">
-          <label for="alerta-comentario-input">Comentário de atualização * (registre o que já foi feito ou como vai tratar antes de adiar)</label>
+          <label for="alerta-comentario-input">Comentário de atualização *</label>
           <textarea id="alerta-comentario-input" rows="3" minlength="5" placeholder="Ex: Já solicitei informações ao departamento e vou finalizar o despacho hoje à tarde..."></textarea>
           <div id="alerta-soneca-erro" class="flash flash-erro" style="display:none;margin:8px 0 0;"></div>
           <div class="btn-row" style="margin-top:10px;justify-content:flex-end;">
-            <span class="muted text-sm" style="margin-right:auto;">Adiar (Soneca):</span>
+            <span class="muted text-sm" style="margin-right:auto;">Adiar alerta:</span>
             <button type="button" class="btn btn-secondary btn-sm btn-alerta-soneca" data-soneca="2h">Adiar 2h</button>
             <button type="button" class="btn btn-secondary btn-sm btn-alerta-soneca" data-soneca="4h">Adiar 4h</button>
             <button type="button" class="btn btn-ok btn-sm btn-alerta-soneca" data-soneca="amanha">Até amanhã (08h)</button>

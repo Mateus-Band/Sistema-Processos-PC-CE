@@ -170,10 +170,11 @@ def excluir_setor(
     setor_id: int,
     ator_id: int | None = None,
 ) -> str:
-    """Remove definitivamente um setor preservando o nome no histórico de despachos."""
+    """Remove definitivamente um setor preservando o nome no histórico de despachos e processos."""
     atual = obter_setor(conn, setor_id)
     if atual is None:
         raise ValueError("Setor não encontrado.")
+    conn.execute("UPDATE processos SET origem_setor_id = NULL WHERE origem_setor_id = ?", (setor_id,))
     conn.execute("DELETE FROM setores_destino WHERE id = ?", (setor_id,))
     _registrar_auditoria(
         conn,
@@ -347,6 +348,8 @@ def registrar_retorno_despacho(
             """
             UPDATE processos
             SET status = 'EM_ANALISE',
+                foi_retorno = 1,
+                qtd_entradas = qtd_entradas + 1,
                 observacao_atual = CASE WHEN ? != '' THEN ? ELSE observacao_atual END,
                 atualizado_em = ?
             WHERE id = ?
@@ -495,6 +498,8 @@ def listar_despachos(
             p.resumo_gabinete,
             p.assunto,
             p.prioridade,
+            p.eh_hc,
+            p.origem_tipo,
             p.status AS processo_status,
             p.responsavel_id,
             COALESCE(r.nome_completo, '') AS responsavel_nome,
@@ -515,6 +520,7 @@ def listar_despachos(
         WHERE {' AND '.join(where)}
         ORDER BY
             CASE WHEN d.status = 'EM_TRANSITO' THEN 0 ELSE 1 END ASC,
+            p.eh_hc DESC,
             CASE WHEN d.status = 'EM_TRANSITO' AND d.prazo_retorno IS NOT NULL AND d.prazo_retorno != '' THEN 0 ELSE 1 END ASC,
             d.prazo_retorno ASC,
             d.id DESC

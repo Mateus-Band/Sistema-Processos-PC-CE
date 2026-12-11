@@ -97,6 +97,10 @@ CREATE TABLE IF NOT EXISTS processos (
     unidade_atual TEXT NOT NULL DEFAULT '',
     nivel_acesso TEXT NOT NULL DEFAULT 'Normal',
     prioridade TEXT NOT NULL DEFAULT 'NORMAL' CHECK (prioridade IN ('NORMAL', 'ALTA', 'URGENTE')),
+    eh_hc INTEGER NOT NULL DEFAULT 0,
+    origem_tipo TEXT NOT NULL DEFAULT '' CHECK (origem_tipo IN ('', 'INTERNA', 'EXTERNA')),
+    origem_setor_id INTEGER REFERENCES setores_destino(id) ON DELETE SET NULL,
+    origem_setor_nome TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'AGUARDANDO_DISTRIBUICAO' CHECK (
         status IN ('AGUARDANDO_DISTRIBUICAO', 'NA_FILA', 'EM_ANALISE', 'AGUARDANDO_RETORNO', 'CONCLUIDO')
     ),
@@ -231,6 +235,19 @@ CREATE TABLE IF NOT EXISTS alertas_prazo_estado (
     atualizado_em TEXT NOT NULL,
     UNIQUE(usuario_id, processo_id, origem)
 );
+
+CREATE TABLE IF NOT EXISTS processo_responsaveis_historico (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    processo_id INTEGER NOT NULL REFERENCES processos(id) ON DELETE CASCADE,
+    responsavel_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+    responsavel_nome TEXT NOT NULL,
+    atribuido_por_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+    atribuido_por_nome TEXT NOT NULL DEFAULT '',
+    motivo TEXT NOT NULL DEFAULT '',
+    criado_em TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_proc_resp_hist_proc ON processo_responsaveis_historico(processo_id, id ASC);
 
 CREATE INDEX IF NOT EXISTS idx_sessoes_expira ON sessoes(expira_em);
 CREATE INDEX IF NOT EXISTS idx_processos_status ON processos(status);
@@ -481,6 +498,15 @@ def init_db(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE processos ADD COLUMN etiqueta_outros_texto TEXT NOT NULL DEFAULT ''")
     if "trecho_sugerido" not in cols_proc:
         conn.execute("ALTER TABLE processos ADD COLUMN trecho_sugerido TEXT NOT NULL DEFAULT ''")
+    if "eh_hc" not in cols_proc:
+        conn.execute("ALTER TABLE processos ADD COLUMN eh_hc INTEGER NOT NULL DEFAULT 0")
+    if "origem_tipo" not in cols_proc:
+        conn.execute("ALTER TABLE processos ADD COLUMN origem_tipo TEXT NOT NULL DEFAULT ''")
+    if "origem_setor_id" not in cols_proc:
+        conn.execute("ALTER TABLE processos ADD COLUMN origem_setor_id INTEGER")
+    if "origem_setor_nome" not in cols_proc:
+        conn.execute("ALTER TABLE processos ADD COLUMN origem_setor_nome TEXT NOT NULL DEFAULT ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_processos_hc ON processos(eh_hc DESC, prioridade, prazo)")
 
     cols_notif = _colunas_tabela(conn, "notificacoes")
     if "nivel" not in cols_notif:
@@ -492,6 +518,38 @@ def init_db(conn: sqlite3.Connection) -> None:
 
     _garantir_etiquetas_padrao(conn)
     _garantir_setores_padrao(conn)
+
+    sem_hist = conn.execute(
+        """
+        SELECT p.id, p.responsavel_id, u.nome_completo, p.criado_por_id,
+               COALESCE(uc.nome_completo, '') AS criado_por_nome,
+               COALESCE(p.distribuido_em, p.atualizado_em, p.criado_em) AS dt_reg
+        FROM processos p
+        JOIN usuarios u ON u.id = p.responsavel_id
+        LEFT JOIN usuarios uc ON uc.id = p.criado_por_id
+        WHERE p.responsavel_id IS NOT NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM processo_responsaveis_historico h WHERE h.processo_id = p.id
+          )
+        """
+    ).fetchall()
+    for r in sem_hist:
+        conn.execute(
+            """
+            INSERT INTO processo_responsaveis_historico (
+                processo_id, responsavel_id, responsavel_nome,
+                atribuido_por_id, atribuido_por_nome, motivo, criado_em
+            ) VALUES (?, ?, ?, ?, ?, 'Atribuição registrada', ?)
+            """,
+            (
+                int(r["id"]),
+                int(r["responsavel_id"]),
+                str(r["nome_completo"]),
+                int(r["criado_por_id"]) if r["criado_por_id"] is not None else None,
+                str(r["criado_por_nome"] or ""),
+                str(r["dt_reg"] or agora_iso()),
+            ),
+        )
 
     cols_fts = _colunas_tabela(conn, "processos_fts")
     if "resumo_gabinete" not in cols_fts or "etiquetas" not in cols_fts:
@@ -532,7 +590,7 @@ def sync_processo_fts(conn: sqlite3.Connection, processo_id: int) -> None:
     row = conn.execute(
         """
         SELECT id, nup, nup_digitos, resumo_gabinete, etiqueta_outros_texto,
-               assunto, categoria_interna, interessado, orgao_origem,
+               assunto, categoria_interna, interessado, orgao_origem, origem_setor_nome,
                observacao_atual, texto_extraido
         FROM processos WHERE id = ?
         """,
@@ -589,7 +647,7 @@ def sync_processo_fts(conn: sqlite3.Connection, processo_id: int) -> None:
             row["interessado"],
             row["assunto"],
             row["categoria_interna"],
-            row["orgao_origem"],
+            " | ".join(p for p in (row["origem_setor_nome"], row["orgao_origem"]) if p),
             observacoes,
             row["texto_extraido"],
         ),
@@ -627,5 +685,7 @@ def criar_backup_seguro(settings: Settings) -> Path:
             tar.add(tmp_db, arcname="sistema.db")
             if settings.pdfs_dir.exists():
                 tar.add(settings.pdfs_dir, arcname="pdfs")
+            if settings.concluidos_dir.exists():
+                tar.add(settings.concluidos_dir, arcname="concluidos")
 
     return destino

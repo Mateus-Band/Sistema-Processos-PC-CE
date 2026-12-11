@@ -6,7 +6,9 @@
     <h1 class="nup-wrap">
       <span class="nup-code" style="font-size:20px;">{{ proc.nup }}</span>
       <button type="button" class="btn-copy-nup" data-nup="{{ proc.nup }}" title="Copiar NUP">Copiar NUP</button>
+      {% if proc.eh_hc %}<span class="badge badge-hc">HC</span>{% endif %}
       <span class="badge badge-{{ proc.prioridade|lower }}">{{ prioridade_labels.get(proc.prioridade, proc.prioridade) }}</span>
+      {% if proc.origem_tipo %}<span class="badge badge-demanda-{{ proc.origem_tipo|lower }}">Demanda {{ origem_tipo_labels.get(proc.origem_tipo, proc.origem_tipo) }}</span>{% endif %}
       {% if proc.foi_retorno %}<span class="badge badge-retorno">Retorno ({{ proc.qtd_entradas }}ª entrada)</span>{% endif %}
       {% if proc.nivel_acesso in ('Restrito', 'Sigiloso') %}<span class="badge badge-restrito">{{ proc.nivel_acesso }}</span>{% endif %}
     </h1>
@@ -39,17 +41,13 @@
 </div>
 
 <div class="detalhe-split">
-  <!-- Esquerda: Visualizador PDF + Versões -->
+  <!-- Esquerda: Visualizador do PDF atual -->
   <div class="card">
     <div class="page-header" style="margin-bottom:8px;">
       <h3>Documento do Suite</h3>
-      <div class="btn-row">
-        {% for arq in proc.arquivos %}
-        <a href="/processos/{{ proc.id }}?arquivo_id={{ arq.id }}" class="btn btn-sm {% if arquivo_ativo_id == arq.id %}{% else %}btn-secondary{% endif %}">
-          v{{ arq.versao }} ({{ arq.num_paginas }} pág.)
-        </a>
-        {% endfor %}
-      </div>
+      {% if proc.arquivos %}
+      <span class="badge badge-info">PDF atual ({{ proc.arquivos[0].num_paginas }} pág.)</span>
+      {% endif %}
     </div>
     {% if arquivo_ativo_id %}
     <iframe class="pdf-frame" src="/processos/{{ proc.id }}/pdf?arquivo_id={{ arquivo_ativo_id }}" title="PDF do Processo {{ proc.nup }}"></iframe>
@@ -62,15 +60,29 @@
   <div>
     <div class="card">
       <h3>Dados Catalogados</h3>
-      <p><strong>Status atual:</strong> <span class="badge badge-info">{{ status_labels.get(proc.status, proc.status) }}</span></p>
+      <p><strong>Status atual:</strong> <span class="badge badge-info">{{ status_labels.get(proc.status, proc.status) }}</span>{% if proc.eh_hc %} <span class="badge badge-hc">HC — Habeas Corpus</span>{% endif %}</p>
+      <p><strong>Tipo de Demanda:</strong> {% if proc.origem_tipo %}<span class="badge badge-demanda-{{ proc.origem_tipo|lower }}">{{ origem_tipo_labels.get(proc.origem_tipo, proc.origem_tipo) }}</span>{% else %}<span class="muted">Não informado</span>{% endif %}</p>
       <p><strong>Responsável atual:</strong> {{ proc.responsavel_nome or "Aguardando distribuição" }}</p>
-      {% if proc.ultimo_responsavel_nome and proc.ultimo_responsavel_id != proc.responsavel_id %}
-      <p><strong>Último responsável anterior:</strong> {{ proc.ultimo_responsavel_nome }}</p>
+      {% if proc.historico_responsaveis %}
+      <p>
+        <strong>Passou por:</strong>
+        <span class="resp-trail">
+          {% for hr in proc.historico_responsaveis %}
+          <span class="resp-trail-item {% if loop.last and proc.responsavel_id == hr.responsavel_id %}atual{% endif %}" title="{{ hr.criado_em|data_br }}{% if hr.atribuido_por_nome %} • por {{ hr.atribuido_por_nome }}{% endif %}{% if hr.motivo %} — {{ hr.motivo }}{% endif %}">
+            {{ hr.responsavel_nome }} ({{ hr.criado_em|data_br }})
+          </span>
+          {% if not loop.last %}<span class="resp-trail-sep">→</span>{% endif %}
+          {% endfor %}
+        </span>
+      </p>
       {% endif %}
       <p><strong>Resumo do Gabinete:</strong> {{ proc.resumo_gabinete or "Pendente de resumo" }}</p>
       <p><strong>Assunto (Suite):</strong> {{ proc.assunto }}</p>
       <p><strong>Interessado:</strong> {{ proc.interessado or "—" }}</p>
-      <p><strong>Órgão/Unidade de abertura:</strong> {{ proc.orgao_origem or "—" }}</p>
+      <p><strong>Origem (Setor):</strong> {{ proc.origem_setor_nome or proc.orgao_origem or "—" }}</p>
+      {% if proc.origem_setor_nome and proc.orgao_origem and proc.orgao_origem != proc.origem_setor_nome %}
+      <p><strong>Órgão/Unidade no Suite:</strong> {{ proc.orgao_origem }}</p>
+      {% endif %}
       <p><strong>Unidade atual (Suite):</strong> {{ proc.unidade_atual or "—" }}</p>
       <p><strong>Tag/Categoria interna:</strong> {{ proc.categoria_interna or "—" }}</p>
       {% set ph = prazo_humano(proc.prazo, proc.status) %}
@@ -150,7 +162,30 @@
       <form method="post" action="/processos/{{ proc.id }}/atribuir">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="atualizar_etiquetas" value="1">
+        <input type="hidden" name="atualizar_hc" value="1">
         <div class="form-grid">
+          <div class="full">
+            <label>Tipo de Demanda</label>
+            <div class="segmented-toggle" role="radiogroup" aria-label="Tipo de demanda">
+              <label class="segmented-opt opt-interna">
+                <input type="radio" name="origem_tipo" id="det_origem_interna" value="INTERNA" {% if proc.origem_tipo == 'INTERNA' %}checked{% endif %}>
+                <span>Demanda Interna</span>
+              </label>
+              <label class="segmented-opt opt-externa">
+                <input type="radio" name="origem_tipo" id="det_origem_externa" value="EXTERNA" {% if proc.origem_tipo == 'EXTERNA' %}checked{% endif %}>
+                <span>Demanda Externa</span>
+              </label>
+            </div>
+          </div>
+          <div class="full">
+            <label for="origem_setor_reatrib">Origem (Setor)</label>
+            <select id="origem_setor_reatrib" name="origem_setor_id">
+              <option value="">-- Selecione o setor de origem --</option>
+              {% for s in setores_ativos %}
+              <option value="{{ s.id }}" {% if proc.origem_setor_id == s.id %}selected{% endif %}>{{ s.nome }}{% if s.sigla %} ({{ s.sigla }}){% endif %}</option>
+              {% endfor %}
+            </select>
+          </div>
           <div class="full">
             <label for="resumo_reatrib">Resumo / Descrição do Gabinete *</label>
             <textarea id="resumo_reatrib" name="resumo_gabinete" required minlength="3">{{ proc.resumo_gabinete or proc.assunto }}</textarea>
@@ -186,8 +221,12 @@
             <select id="prio_reatrib" name="prioridade">
               <option value="NORMAL" {% if proc.prioridade == 'NORMAL' %}selected{% endif %}>Normal</option>
               <option value="ALTA" {% if proc.prioridade == 'ALTA' %}selected{% endif %}>Alta</option>
-              <option value="URGENTE" {% if proc.prioridade == 'URGENTE' %}selected{% endif %}>Urgente (Fura-fila)</option>
+              <option value="URGENTE" {% if proc.prioridade == 'URGENTE' %}selected{% endif %}>Urgente</option>
             </select>
+            <label class="hc-toggle-box" style="margin-top:6px;">
+              <input type="checkbox" id="detalhe_eh_hc" name="eh_hc" value="1" data-hc-prio-target="prio_reatrib" {% if proc.eh_hc %}checked{% endif %}>
+              <span>Habeas Corpus (HC)</span>
+            </label>
           </div>
           <div>
             <label for="prazo_reatrib">Prazo</label>
@@ -333,10 +372,9 @@
           <input type="date" class="date-native-hidden" data-date-sync="despacho_prazo_retorno" tabindex="-1" aria-hidden="true">
         </div>
         <div class="btn-row" style="margin-top:6px;">
-          <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="despacho_prazo_retorno" data-prazo-dias="2">+2d</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="despacho_prazo_retorno" data-prazo-dias="3">+3d</button>
           <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="despacho_prazo_retorno" data-prazo-dias="5">+5d</button>
           <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="despacho_prazo_retorno" data-prazo-dias="10">+10d</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="despacho_prazo_retorno" data-prazo-dias="15">+15d</button>
         </div>
       </div>
       <div class="btn-row" style="justify-content:flex-end;">

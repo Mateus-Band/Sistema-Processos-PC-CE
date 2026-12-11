@@ -254,9 +254,18 @@
       if (statusEl) statusEl.textContent = "Operação cancelada.";
       if (retornoBox) retornoBox.style.display = "none";
       if (btnTrechoUnit) btnTrechoUnit.style.display = "none";
+      var hcUnit = document.getElementById("unit_eh_hc");
+      var hcHint = document.getElementById("unit-hc-detected-hint");
+      if (hcUnit) hcUnit.checked = false;
+      if (hcHint) hcHint.style.display = "none";
+      var origemSetorEl = document.getElementById("unit_origem_setor_id");
+      if (origemSetorEl) origemSetorEl.value = "";
+      document.querySelectorAll('#form-unitario input[name="origem_tipo"]').forEach(function (rb) {
+        rb.checked = false;
+      });
       if (btnSubmitUnit) {
         btnSubmitUnit.disabled = false;
-        btnSubmitUnit.textContent = "Catalogar PDF (e Distribuir se selecionado)";
+        btnSubmitUnit.textContent = "Catalogar Processo";
       }
     }
 
@@ -275,7 +284,7 @@
       if (confirmarInput) confirmarInput.value = "0";
       if (btnSubmitUnit) {
         btnSubmitUnit.disabled = false;
-        btnSubmitUnit.textContent = "Catalogar PDF (e Distribuir se selecionado)";
+        btnSubmitUnit.textContent = "Catalogar Processo";
       }
       lastBlobUrl = URL.createObjectURL(file);
       if (frameEl) {
@@ -305,12 +314,32 @@
         var nupEl = document.getElementById("unit_nup");
         var assuntoEl = document.getElementById("unit_assunto_suite");
         var prioEl = document.getElementById("unit_prioridade");
+        var hcEl = document.getElementById("unit_eh_hc");
+        var hcHintEl = document.getElementById("unit-hc-detected-hint");
         var prazoEl = document.getElementById("unit_prazo");
         var selectResp = document.getElementById("responsavel_id_upload");
 
         if (nupEl) nupEl.value = data.nup || "";
         if (assuntoEl) assuntoEl.value = data.assunto || "";
-        if (prioEl && data.prioridade_sugerida) prioEl.value = data.prioridade_sugerida;
+        var ehHc = Boolean(data.eh_hc || data.eh_hc_existente);
+        if (hcEl) hcEl.checked = ehHc;
+        if (hcHintEl) hcHintEl.style.display = data.eh_hc ? "inline-block" : "none";
+        if (prioEl) {
+          if (ehHc) {
+            prioEl.value = "URGENTE";
+          } else if (data.prioridade_sugerida) {
+            prioEl.value = data.prioridade_sugerida;
+          }
+        }
+        if (data.origem_tipo_existente) {
+          document.querySelectorAll('#form-unitario input[name="origem_tipo"]').forEach(function (rb) {
+            rb.checked = rb.value === data.origem_tipo_existente;
+          });
+        }
+        var setorOrigemEl = document.getElementById("unit_origem_setor_id");
+        if (setorOrigemEl && data.origem_setor_id_existente) {
+          setorOrigemEl.value = String(data.origem_setor_id_existente);
+        }
         if (prazoEl) {
           var isoVal = data.prazo_sugerido || data.prazo_existente || "";
           prazoEl.value = isoParaBr(isoVal);
@@ -746,6 +775,7 @@
     var btnAbrir = document.getElementById("btn-abrir-busca");
     var btnFechar = document.getElementById("btn-fechar-busca");
     var input = document.getElementById("qs-input");
+    var incConcEl = document.getElementById("qs-incluir-concluidos");
     var resultsEl = document.getElementById("qs-results");
     var linkTodos = document.getElementById("qs-ver-todos");
     if (!modal || !input || !resultsEl) return;
@@ -790,8 +820,12 @@
 
     function renderResultados(itens, q) {
       resultsEl.innerHTML = "";
+      var incConc = Boolean(incConcEl && incConcEl.checked);
       if (linkTodos) {
-        linkTodos.href = q ? "/catalogo?q=" + encodeURIComponent(q) : "/catalogo";
+        var params = [];
+        if (q) params.push("q=" + encodeURIComponent(q));
+        if (incConc) params.push("incluir_concluidos=1");
+        linkTodos.href = params.length ? "/catalogo?" + params.join("&") : "/catalogo";
       }
       if (!q || q.length < 2) {
         var p = document.createElement("p");
@@ -824,11 +858,25 @@
         st.textContent = it.status_label;
         top.appendChild(st);
 
+        if (it.eh_hc) {
+          var hcBadge = document.createElement("span");
+          hcBadge.className = "badge badge-hc";
+          hcBadge.textContent = "HC";
+          top.appendChild(hcBadge);
+        }
+
         if (it.prioridade === "URGENTE") {
           var urg = document.createElement("span");
           urg.className = "badge badge-urgente";
           urg.textContent = "URGENTE";
           top.appendChild(urg);
+        }
+
+        if (it.origem_tipo) {
+          var dem = document.createElement("span");
+          dem.className = "badge " + (it.origem_tipo === "INTERNA" ? "badge-demanda-interna" : "badge-demanda-externa");
+          dem.textContent = it.origem_tipo === "INTERNA" ? "Interna" : "Externa";
+          top.appendChild(dem);
         }
         a.appendChild(top);
 
@@ -862,16 +910,18 @@
       });
     }
 
-    input.addEventListener("input", function () {
+    function dispararBuscaRapida() {
       var q = input.value.trim();
       clearTimeout(timer);
       if (q.length < 2) {
         renderResultados([], q);
         return;
       }
+      var incConc = Boolean(incConcEl && incConcEl.checked);
       timer = setTimeout(async function () {
         try {
-          var resp = await fetch("/api/busca-rapida?q=" + encodeURIComponent(q));
+          var url = "/api/busca-rapida?q=" + encodeURIComponent(q) + (incConc ? "&incluir_concluidos=1" : "");
+          var resp = await fetch(url);
           if (!resp.ok) return;
           var data = await resp.json();
           renderResultados(data.resultados || [], q);
@@ -879,7 +929,12 @@
           // Ignora falha transitória
         }
       }, 180);
-    });
+    }
+
+    input.addEventListener("input", dispararBuscaRapida);
+    if (incConcEl) {
+      incConcEl.addEventListener("change", dispararBuscaRapida);
+    }
   }
 
   // 9. Atalhos de catálogo e Ctrl+Enter na triagem
@@ -1272,6 +1327,19 @@
     recarregar(false, true);
   }
 
+  function iniciarControlesHC() {
+    document.querySelectorAll("[data-hc-prio-target]").forEach(function (chk) {
+      chk.addEventListener("change", function () {
+        if (!chk.checked) return;
+        var targetId = chk.getAttribute("data-hc-prio-target");
+        var selectEl = targetId ? document.getElementById(targetId) : null;
+        if (selectEl) {
+          selectEl.value = "URGENTE";
+        }
+      });
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     iniciarDesbloqueioAudio();
     iniciarDatasBR();
@@ -1281,6 +1349,7 @@
     iniciarTagPickers();
     iniciarDropzoneLote();
     iniciarPreviewUnitario();
+    iniciarControlesHC();
     iniciarControlesTriagem();
     iniciarCopiarNup();
     iniciarBuscaRapida();

@@ -226,7 +226,12 @@ def test_confirmacao_atualizacao_processo_ja_catalogado(settings_tmp: Settings):
         assert proc_atual["status"] == "EM_ANALISE"
         assert proc_atual["responsavel_id"] == u_a1["id"]
         assert proc_atual["qtd_entradas"] == 2
-        assert conn.execute("SELECT COUNT(*) FROM processo_arquivos WHERE processo_id = ?", (proc["id"],)).fetchone()[0] == 2
+        arquivos_proc = conn.execute(
+            "SELECT * FROM processo_arquivos WHERE processo_id = ?",
+            (proc["id"],),
+        ).fetchall()
+        assert len(arquivos_proc) == 1
+        assert arquivos_proc[0]["versao"] == 2
 
         # Busca encontra termo novo da v2 e Analista Um recebeu notificação de PDF atualizado
         assert "10051.055555/2026-12" in client_a1.get("/catalogo?q=complementar").text

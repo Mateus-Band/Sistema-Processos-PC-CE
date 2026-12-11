@@ -39,6 +39,7 @@ def painel_chefe(
             usuario,
             q=q,
             responsavel_id=resp_filter,
+            excluir_concluidos=True,
             limite=80,
         )
     else:

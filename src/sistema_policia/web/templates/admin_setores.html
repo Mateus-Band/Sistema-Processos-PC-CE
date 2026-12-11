@@ -1,15 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Setores de Despacho — Catalogação Gabinete PC-CE{% endblock %}
+{% block title %}Setores — Catalogação Gabinete PC-CE{% endblock %}
 {% block content %}
 <div class="page-header">
-  <h1>Gestão de Setores para Despacho Externo</h1>
+  <h1>Gestão de Setores</h1>
   <a href="/despachos" class="btn btn-secondary">Ver Aba Despachos</a>
 </div>
 
 <div class="grid-2">
   <div class="card">
-    <h2>Novo Setor de Destino</h2>
-    <p class="muted text-sm">Configure aqui os setores ou órgãos autorizados no popup de despacho externo dos processos.</p>
+    <h2>Novo Setor</h2>
+    <p class="muted text-sm">Configure aqui os setores usados na origem dos processos e nos despachos externos.</p>
     <form method="post" action="/admin/setores">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="form-grid">

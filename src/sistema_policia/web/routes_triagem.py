@@ -4,6 +4,7 @@ from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 
 from sistema_policia.parser_suite import extrair_dados_pdf_suite
+from sistema_policia.services.despachos import listar_setores
 from sistema_policia.services.etiquetas import listar_etiquetas, obter_etiquetas_processo
 from sistema_policia.services.processos import (
     STATUS_LABELS,
@@ -109,6 +110,7 @@ def triagem_page(
     atualizacoes_pendentes = listar_atualizacoes_pendentes(conn)
     carga = listar_carga_analistas(conn)
     etiquetas = listar_etiquetas(conn, apenas_ativas=True)
+    setores = listar_setores(conn, apenas_ativos=True)
     sugerido_id = sugerir_analista_menor_carga(carga)
     distribuidos_hoje = contar_distribuidos_hoje(conn)
 
@@ -146,6 +148,7 @@ def triagem_page(
             "semelhantes_selecionado": semelhantes_selecionado,
             "carga": carga,
             "etiquetas": etiquetas,
+            "setores": setores,
             "etiqueta_ids_selecionado": etiqueta_ids_selecionado,
             "sugerido_id": sugerido_id,
             "distribuidos_hoje": distribuidos_hoje,
@@ -166,6 +169,9 @@ async def triagem_upload(
     etiqueta_outros_texto: str = Form(default=""),
     categoria_interna: str = Form(default=""),
     prioridade_manual: str = Form(default=""),
+    eh_hc: str = Form(default=""),
+    origem_tipo: str = Form(default=""),
+    origem_setor_id: str = Form(default=""),
     prazo_manual: str = Form(default=""),
     observacao_manual: str = Form(default=""),
     responsavel_id: str = Form(default=""),
@@ -231,6 +237,10 @@ async def triagem_upload(
         "etiqueta_outros_texto": etiqueta_outros_texto if modo_norm == "unitario" else "",
         "categoria_interna": categoria_interna,
         "prioridade": prioridade_manual,
+        "eh_hc": eh_hc if modo_norm == "unitario" else "",
+        "atualizar_hc": "1" if modo_norm == "unitario" else "",
+        "origem_tipo": origem_tipo if modo_norm == "unitario" else "",
+        "origem_setor_id": origem_setor_id if modo_norm == "unitario" else "",
         "prazo": prazo_manual,
         "observacao": observacao_manual,
         "responsavel_id": responsavel_id if modo_norm == "unitario" else "",
@@ -343,6 +353,10 @@ def triagem_distribuir(
     orgao_origem: str = Form(default=""),
     nivel_acesso: str = Form(default="Normal"),
     prioridade: str = Form(default="NORMAL"),
+    eh_hc: str = Form(default="0"),
+    atualizar_hc: str = Form(default=""),
+    origem_tipo: str = Form(default=""),
+    origem_setor_id: str = Form(default=""),
     prazo: str = Form(default=""),
     observacao: str = Form(default=""),
     relacionado_ids: list[int] = Form(default=[]),
@@ -362,6 +376,9 @@ def triagem_distribuir(
             etiqueta_ids=etiqueta_ids,
             etiqueta_outros_texto=etiqueta_outros_texto,
             prioridade=prioridade,
+            eh_hc=(eh_hc == "1") if atualizar_hc == "1" else None,
+            origem_tipo=origem_tipo if origem_tipo else None,
+            origem_setor_id=int(origem_setor_id) if origem_setor_id.isdigit() else None,
             prazo=prazo,
             assunto=assunto,
             categoria_interna=categoria_interna,
@@ -445,6 +462,9 @@ async def api_preview_pdf(
         "etiqueta_ids_existentes": [],
         "etiqueta_outros_existente": "",
         "prazo_existente": "",
+        "eh_hc_existente": False,
+        "origem_tipo_existente": "",
+        "origem_setor_id_existente": None,
     }
     if extraido.nup:
         row = conn.execute(
@@ -478,6 +498,9 @@ async def api_preview_pdf(
                 "etiqueta_ids_existentes": [int(e["id"]) for e in etiq],
                 "etiqueta_outros_existente": row["etiqueta_outros_texto"] or "",
                 "prazo_existente": row["prazo"] or "",
+                "eh_hc_existente": bool(row["eh_hc"]),
+                "origem_tipo_existente": row["origem_tipo"] or "",
+                "origem_setor_id_existente": row["origem_setor_id"],
             }
 
     semelhantes = buscar_processos_semelhantes(
@@ -501,6 +524,7 @@ async def api_preview_pdf(
             "unidade_atual": extraido.unidade_atual,
             "nivel_acesso": extraido.nivel_acesso,
             "prioridade_sugerida": extraido.prioridade_sugerida,
+            "eh_hc": extraido.eh_hc,
             "prazo_sugerido": extraido.prazo_sugerido,
             "trecho_sugerido": extraido.trecho_sugerido,
             "num_paginas": extraido.num_paginas,

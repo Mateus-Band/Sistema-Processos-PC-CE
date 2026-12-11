@@ -21,6 +21,12 @@ _NUP_DIGITOS_RE = re.compile(r"(?<!\d)(\d{5})(\d{6})(\d{4})(\d{2})(?!\d)")
 _DATA_HORA_SUITE_RE = re.compile(r"\b(\d{2}/\d{2}/\d{4})(?:\s+(?:às|as)?\s*(\d{2}:\d{2}))?\b", re.IGNORECASE)
 _DATA_BR_RE = re.compile(r"\b(\d{2})/(\d{2})/(\d{4})\b")
 _PRAZO_TEXTO_RE = re.compile(r"\bPrazo\s*:?\s*(\d{2}/\d{2}/\d{4})\b", re.IGNORECASE)
+_HC_FRASE_RE = re.compile(r"\bhabeas[\s\-]+corpus\b", re.IGNORECASE)
+_HC_SIGLA_RE = re.compile(
+    r"\bH\.?\s*C\.?\s*(?:n[º°o\.]*|crim|c[íi]vel|preventiv|repressiv|liberat[óo]ri|\d{3,})",
+    re.IGNORECASE,
+)
+_HC_FILENAME_RE = re.compile(r"(?:^|[\s_\-.])hc(?:[\s_\-.]|$)", re.IGNORECASE)
 
 _KERNING_FIXES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bAssunt\s+o\b", re.IGNORECASE), "Assunto"),
@@ -57,6 +63,19 @@ class DadosExtraidosPDF:
     num_paginas: int = 0
     usou_ocr: bool = False
     origem_layout: str = "DESCONHECIDO"
+    eh_hc: bool = False
+
+
+def _detectar_habeas_corpus(assunto: str, texto_completo: str, filename: str = "") -> bool:
+    """Identifica menções explícitas a Habeas Corpus no assunto, texto ou nome do arquivo."""
+    if assunto and (_HC_FRASE_RE.search(assunto) or _HC_SIGLA_RE.search(assunto)):
+        return True
+    amostra = texto_completo[:12000] if texto_completo else ""
+    if amostra and (_HC_FRASE_RE.search(amostra) or _HC_SIGLA_RE.search(amostra)):
+        return True
+    if filename and _HC_FILENAME_RE.search(Path(filename).stem):
+        return True
+    return False
 
 
 def normalizar_nup(texto_ou_nome: str) -> tuple[str, str] | None:
@@ -563,6 +582,8 @@ def extrair_dados_pdf_suite(pdf_bytes: bytes, filename: str = "") -> DadosExtrai
             if m_prazo_txt:
                 prazo_sugerido = _parsear_data_br_iso(m_prazo_txt.group(1))
         trecho_sugerido = _extrair_trecho_sugerido(textos_paginas, parcial.origem_layout)
+        eh_hc = _detectar_habeas_corpus(parcial.assunto, texto_completo, filename)
+        prioridade_sugerida = "URGENTE" if eh_hc else parcial.prioridade_sugerida
 
         return DadosExtraidosPDF(
             nup=nup_fmt,
@@ -572,7 +593,7 @@ def extrair_dados_pdf_suite(pdf_bytes: bytes, filename: str = "") -> DadosExtrai
             orgao_origem=parcial.orgao_origem,
             unidade_atual=parcial.unidade_atual,
             nivel_acesso=parcial.nivel_acesso,
-            prioridade_sugerida=parcial.prioridade_sugerida,
+            prioridade_sugerida=prioridade_sugerida,
             prazo_sugerido=prazo_sugerido,
             trecho_sugerido=trecho_sugerido,
             situacao_suite=parcial.situacao_suite,
@@ -581,6 +602,7 @@ def extrair_dados_pdf_suite(pdf_bytes: bytes, filename: str = "") -> DadosExtrai
             num_paginas=num_paginas,
             usou_ocr=usou_ocr,
             origem_layout=parcial.origem_layout,
+            eh_hc=eh_hc,
         )
     finally:
         doc.close()

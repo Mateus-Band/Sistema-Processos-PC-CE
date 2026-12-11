@@ -15,7 +15,8 @@
 
 <div class="btn-row" style="margin-bottom:14px;">
   <a href="/minha-fila?filtro=abertos" class="btn {% if filtro == 'abertos' %}{% else %}btn-secondary{% endif %} btn-sm">Em Aberto</a>
-  <a href="/minha-fila?filtro=urgentes" class="btn {% if filtro == 'urgentes' %}{% else %}btn-secondary{% endif %} btn-sm">Urgentes (Fura-fila)</a>
+  <a href="/minha-fila?filtro=hc" class="btn {% if filtro == 'hc' %}{% else %}btn-secondary{% endif %} btn-sm">Habeas Corpus (HC)</a>
+  <a href="/minha-fila?filtro=urgentes" class="btn {% if filtro == 'urgentes' %}{% else %}btn-secondary{% endif %} btn-sm">Urgentes</a>
   <a href="/minha-fila?filtro=aguardando_retorno" class="btn {% if filtro == 'aguardando_retorno' %}{% else %}btn-secondary{% endif %} btn-sm">Aguardando Retorno</a>
   <a href="/minha-fila?filtro=concluidos" class="btn {% if filtro == 'concluidos' %}{% else %}btn-secondary{% endif %} btn-sm">Concluídos</a>
   <a href="/minha-fila?filtro=todos" class="btn {% if filtro == 'todos' %}{% else %}btn-secondary{% endif %} btn-sm">Todos</a>
@@ -44,6 +45,8 @@
             <button type="button" class="btn-copy-nup" data-nup="{{ p.nup }}" title="Copiar NUP">Copiar</button>
           </div>
           <div class="btn-row" style="margin-top:4px;">
+            {% if p.eh_hc %}<span class="badge badge-hc">HC</span>{% endif %}
+            {% if p.origem_tipo %}<span class="badge badge-demanda-{{ p.origem_tipo|lower }}">{{ origem_tipo_labels.get(p.origem_tipo, p.origem_tipo) }}</span>{% endif %}
             {% if p.foi_retorno %}<span class="badge badge-retorno">Retorno {{ p.qtd_entradas }}ª</span>{% endif %}
             {% if p.nivel_acesso in ('Restrito', 'Sigiloso') %}<span class="badge badge-restrito">{{ p.nivel_acesso }}</span>{% endif %}
           </div>
@@ -61,7 +64,7 @@
           </div>
           {% endif %}
           {% if p.categoria_interna %}<span class="badge badge-info">{{ p.categoria_interna }}</span>{% endif %}
-          <div class="muted text-sm">{{ p.interessado or "—" }} • {{ p.orgao_origem or "—" }}</div>
+          <div class="muted text-sm">{{ p.interessado or "—" }} • {{ p.origem_setor_nome or p.orgao_origem or "—" }}</div>
         </td>
         <td><span class="badge badge-{{ p.prioridade|lower }}">{{ prioridade_labels.get(p.prioridade, p.prioridade) }}</span></td>
         <td>

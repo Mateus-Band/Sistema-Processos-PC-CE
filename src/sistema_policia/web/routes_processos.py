@@ -55,6 +55,9 @@ def minha_fila_page(
     if filtro == "urgentes":
         kwargs["apenas_abertos"] = True
         kwargs["apenas_urgentes"] = True
+    elif filtro == "hc":
+        kwargs["apenas_abertos"] = True
+        kwargs["apenas_hc"] = True
     elif filtro == "aguardando_retorno":
         kwargs["status"] = "AGUARDANDO_RETORNO"
     elif filtro == "concluidos":
@@ -83,6 +86,9 @@ def catalogo_page(
     q: str = Query(default=""),
     status: str = Query(default=""),
     prioridade: str = Query(default=""),
+    hc: str = Query(default=""),
+    origem_tipo: str = Query(default=""),
+    origem_setor_id: str = Query(default=""),
     responsavel_id: str = Query(default=""),
     etiqueta_id: str = Query(default=""),
     periodo: str = Query(default=""),
@@ -92,11 +98,14 @@ def catalogo_page(
     ordem: str = Query(default=""),
     atrasados: str = Query(default=""),
     retornos: str = Query(default=""),
+    incluir_concluidos: str = Query(default=""),
 ):
     usuario = exigir_usuario(request)
     conn = get_db(request)
     resp_int = int(responsavel_id) if responsavel_id.isdigit() else None
     etiq_int = int(etiqueta_id) if etiqueta_id.isdigit() else None
+    origem_setor_int = int(origem_setor_id) if origem_setor_id.isdigit() else None
+    mostrar_concluidos = incluir_concluidos == "1" or status == "CONCLUIDO"
 
     processos = buscar_processos(
         conn,
@@ -111,12 +120,17 @@ def catalogo_page(
         data_fim=data_fim,
         prazo_filtro=prazo_filtro,
         ordem=ordem,
+        excluir_concluidos=(not mostrar_concluidos),
         apenas_atrasados=(atrasados == "1"),
         apenas_retornos=(retornos == "1"),
+        apenas_hc=(hc == "1"),
+        origem_tipo=origem_tipo,
+        origem_setor_id=origem_setor_int,
         limite=200,
     )
     carga = listar_carga_analistas(conn)
     etiquetas_ativas = listar_etiquetas(conn, apenas_ativas=True)
+    setores_filtro = listar_setores(conn, apenas_ativos=False)
     return render(
         request,
         "catalogo.html",
@@ -124,9 +138,13 @@ def catalogo_page(
             "processos": processos,
             "carga": carga,
             "etiquetas_ativas": etiquetas_ativas,
+            "setores_filtro": setores_filtro,
             "q": q,
             "status_filtro": status,
             "prioridade_filtro": prioridade,
+            "hc_filtro": hc == "1",
+            "origem_tipo_filtro": origem_tipo.strip().upper(),
+            "origem_setor_filtro": origem_setor_int,
             "responsavel_filtro": resp_int,
             "etiqueta_filtro": etiq_int,
             "periodo_filtro": periodo,
@@ -136,6 +154,7 @@ def catalogo_page(
             "ordem_filtro": ordem,
             "atrasados": atrasados == "1",
             "retornos": retornos == "1",
+            "incluir_concluidos": mostrar_concluidos,
         },
     )
 
@@ -144,6 +163,7 @@ def catalogo_page(
 def api_busca_rapida(
     request: Request,
     q: str = Query(default=""),
+    incluir_concluidos: str = Query(default=""),
     limite: int = Query(default=8, ge=1, le=20),
 ):
     usuario = exigir_usuario(request)
@@ -156,6 +176,7 @@ def api_busca_rapida(
         usuario,
         q=q_limpa,
         ordem="relevancia",
+        excluir_concluidos=(incluir_concluidos != "1"),
         limite=limite,
     )
     resultados = [
@@ -167,6 +188,8 @@ def api_busca_rapida(
             "status": it["status"],
             "status_label": STATUS_LABELS.get(it["status"], it["status"]),
             "prioridade": it["prioridade"],
+            "eh_hc": bool(it.get("eh_hc")),
+            "origem_tipo": it.get("origem_tipo") or "",
             "responsavel_nome": it["responsavel_nome"] or "Aguardando triagem",
             "prazo_br": _formatar_data_br(it["prazo"]),
             "esta_atrasado": bool(it["esta_atrasado"]),
@@ -233,6 +256,7 @@ def processo_atualizar_andamento(
             ator=usuario,
             novo_status=novo_status or None,
             observacao=observacao,
+            settings=get_settings(request),
         )
         return redirect_com_flash(f"/processos/{processo_id}", "sucesso", "Andamento registrado.")
     except PermissionError as exc:
@@ -252,6 +276,10 @@ def processo_reatribuir(
     etiqueta_ids: list[int] = Form(default=[]),
     etiqueta_outros_texto: str | None = Form(default=None),
     prioridade: str = Form(default="NORMAL"),
+    eh_hc: str = Form(default="0"),
+    atualizar_hc: str = Form(default=""),
+    origem_tipo: str | None = Form(default=None),
+    origem_setor_id: str = Form(default=""),
     prazo: str = Form(default=""),
     categoria_interna: str = Form(default=""),
     observacao: str = Form(default=""),
@@ -269,6 +297,9 @@ def processo_reatribuir(
             etiqueta_ids=etiqueta_ids if atualizar_etiquetas == "1" else None,
             etiqueta_outros_texto=etiqueta_outros_texto,
             prioridade=prioridade,
+            eh_hc=(eh_hc == "1") if atualizar_hc == "1" else None,
+            origem_tipo=origem_tipo if origem_tipo else None,
+            origem_setor_id=int(origem_setor_id) if origem_setor_id.isdigit() else None,
             prazo=prazo,
             categoria_interna=categoria_interna,
             observacao=observacao,

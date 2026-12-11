@@ -87,6 +87,8 @@
           <div class="nup-wrap">
             <a href="/processos/{{ d.processo_id }}" class="nup-code">{{ d.nup }}</a>
             <button type="button" class="btn-copy-nup" data-nup="{{ d.nup }}" title="Copiar NUP">Copiar</button>
+            {% if d.eh_hc %}<span class="badge badge-hc">HC</span>{% endif %}
+            {% if d.origem_tipo %}<span class="badge badge-demanda-{{ d.origem_tipo|lower }}">{{ origem_tipo_labels.get(d.origem_tipo, d.origem_tipo) }}</span>{% endif %}
           </div>
           <div><strong>{{ d.resumo_gabinete or d.assunto }}</strong></div>
           <div class="muted text-sm">Resp.: {{ d.responsavel_nome or "Não atribuído" }}</div>

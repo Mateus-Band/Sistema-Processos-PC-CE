@@ -1,6 +1,6 @@
 [project]
 name = "sistema-policia"
-version = "1.2.1"
+version = "1.3.0"
 description = "Catalogador e distribuidor interno de processos administrativos do Suite para o Gabinete da PCCE"
 readme = "README.md"
 authors = [

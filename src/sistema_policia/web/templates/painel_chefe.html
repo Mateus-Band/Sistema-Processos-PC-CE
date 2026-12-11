@@ -27,7 +27,7 @@
     <div class="kpi-value">{{ resumo.em_andamento }}</div>
   </div>
   <div class="kpi-card urgente">
-    <div class="kpi-label">Urgentes Abertos (Fura-fila)</div>
+    <div class="kpi-label">Urgentes Abertos</div>
     <div class="kpi-value">{{ resumo.urgentes_abertos }}</div>
   </div>
   <div class="kpi-card urgente">
@@ -78,6 +78,8 @@
       <tr>
         <td>
           <strong>{{ p.nup }}</strong>
+          {% if p.eh_hc %}<span class="badge badge-hc">HC</span>{% endif %}
+          {% if p.origem_tipo %}<span class="badge badge-demanda-{{ p.origem_tipo|lower }}">{{ origem_tipo_labels.get(p.origem_tipo, p.origem_tipo) }}</span>{% endif %}
           {% if p.foi_retorno %}<span class="badge badge-retorno">Retorno {{ p.qtd_entradas }}ª</span>{% endif %}
         </td>
         <td>
@@ -92,7 +94,7 @@
           {% if p.ultimo_responsavel_nome %}
             Último resp.: <strong>{{ p.ultimo_responsavel_nome }}</strong>
           {% else %}
-            {{ p.orgao_origem or "—" }}
+            {{ p.origem_setor_nome or p.orgao_origem or "—" }}
           {% endif %}
         </td>
         <td>
@@ -185,7 +187,9 @@
             <div class="nup-wrap">
               <span class="nup-code">{{ p.nup }}</span>
               <button type="button" class="btn-copy-nup" data-nup="{{ p.nup }}" title="Copiar NUP">Copiar</button>
+              {% if p.eh_hc %}<span class="badge badge-hc">HC</span>{% endif %}
               <span class="badge badge-{{ p.prioridade|lower }}">{{ p.prioridade }}</span>
+              {% if p.origem_tipo %}<span class="badge badge-demanda-{{ p.origem_tipo|lower }}">{{ origem_tipo_labels.get(p.origem_tipo, p.origem_tipo) }}</span>{% endif %}
               {% if p.foi_retorno %}<span class="badge badge-retorno">Retorno</span>{% endif %}
               {% if p.nivel_acesso in ('Restrito', 'Sigiloso') %}<span class="badge badge-restrito">{{ p.nivel_acesso }}</span>{% endif %}
             </div>
@@ -220,6 +224,37 @@
         {% endfor %}
       </tbody>
     </table>
+  </div>
+</div>
+
+<div class="card" style="margin-top:16px;">
+  <div class="page-header" style="margin-bottom:10px;">
+    <h2 style="margin:0;">Resumo Geral do Sistema</h2>
+    <a href="/catalogo?incluir_concluidos=1" class="btn btn-secondary btn-sm">Consultar Todos os Processos</a>
+  </div>
+  <div class="kpi-grid" style="margin-bottom:0;">
+    <div class="kpi-card">
+      <div class="kpi-label">Cadastrados no Mês</div>
+      <div class="kpi-value">{{ resumo.entradas_mes }}</div>
+      <div class="text-sm muted">{{ resumo.internas_mes }} internas • {{ resumo.externas_mes }} externas</div>
+    </div>
+    <div class="kpi-card ok">
+      <div class="kpi-label">Concluídos no Mês</div>
+      <div class="kpi-value">{{ resumo.concluidos_mes }}</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Total Cadastrado no Sistema</div>
+      <div class="kpi-value">{{ resumo.total_processos }}</div>
+      <div class="text-sm muted">{{ resumo.total_abertos }} em aberto • {{ resumo.total_concluidos }} concluídos</div>
+    </div>
+    <a href="/catalogo?hc=1" class="kpi-card urgente" style="text-decoration:none;color:inherit;">
+      <div class="kpi-label">Habeas Corpus (HC) em Aberto</div>
+      <div class="kpi-value">{{ resumo.hc_abertos }}</div>
+    </a>
+    <a href="/catalogo?retornos=1" class="kpi-card aviso" style="text-decoration:none;color:inherit;">
+      <div class="kpi-label">Retornos em Aberto</div>
+      <div class="kpi-value">{{ resumo.retornos_abertos }}</div>
+    </a>
   </div>
 </div>
 {% endblock %}

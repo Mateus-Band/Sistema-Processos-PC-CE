@@ -55,8 +55,113 @@ STATUS_LABELS = {
 PRIORIDADE_LABELS = {
     "NORMAL": "Normal",
     "ALTA": "Alta",
-    "URGENTE": "Urgente (Fura-fila)",
+    "URGENTE": "Urgente",
 }
+
+ORIGEM_TIPOS = ("INTERNA", "EXTERNA")
+ORIGEM_TIPO_LABELS = {
+    "INTERNA": "Interna",
+    "EXTERNA": "Externa",
+}
+
+
+def _normalizar_origem_tipo(valor: str | None) -> str:
+    val = (valor or "").strip().upper()
+    if not val:
+        return ""
+    if val not in ORIGEM_TIPOS:
+        raise ValueError("Tipo de demanda inválido (use Interna ou Externa).")
+    return val
+
+
+def _parse_bool_flag(valor: object, default: bool = False) -> bool:
+    if valor is None or valor == "":
+        return default
+    if isinstance(valor, bool):
+        return valor
+    txt = str(valor).strip().lower()
+    if txt in ("1", "true", "sim", "on", "yes"):
+        return True
+    if txt in ("0", "false", "nao", "não", "off", "no"):
+        return False
+    return default
+
+
+def _resolver_origem_setor(
+    conn: sqlite3.Connection, setor_id_raw: object
+) -> tuple[int | None, str]:
+    if setor_id_raw in (None, "", 0, "0"):
+        return None, ""
+    try:
+        setor_id = int(setor_id_raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Setor de origem inválido.") from exc
+    if setor_id <= 0:
+        return None, ""
+    row = conn.execute(
+        "SELECT id, nome FROM setores_destino WHERE id = ?",
+        (setor_id,),
+    ).fetchone()
+    if row is None:
+        raise ValueError("Setor de origem não encontrado.")
+    return int(row["id"]), str(row["nome"])
+
+
+def _registrar_historico_responsavel(
+    conn: sqlite3.Connection,
+    processo_id: int,
+    *,
+    responsavel_id: int | None,
+    responsavel_nome: str,
+    atribuido_por_id: int | None = None,
+    motivo: str = "",
+    criado_em: str | None = None,
+) -> None:
+    if responsavel_id is None or not responsavel_nome.strip():
+        return
+    ultimo = conn.execute(
+        """
+        SELECT responsavel_id
+        FROM processo_responsaveis_historico
+        WHERE processo_id = ?
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (processo_id,),
+    ).fetchone()
+    if (
+        ultimo is not None
+        and ultimo["responsavel_id"] is not None
+        and int(ultimo["responsavel_id"]) == int(responsavel_id)
+    ):
+        return
+
+    ator_nome = ""
+    if atribuido_por_id is not None:
+        u_ator = conn.execute(
+            "SELECT nome_completo FROM usuarios WHERE id = ?",
+            (int(atribuido_por_id),),
+        ).fetchone()
+        if u_ator is not None:
+            ator_nome = str(u_ator["nome_completo"] or "")
+
+    conn.execute(
+        """
+        INSERT INTO processo_responsaveis_historico (
+            processo_id, responsavel_id, responsavel_nome,
+            atribuido_por_id, atribuido_por_nome, motivo, criado_em
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            processo_id,
+            int(responsavel_id),
+            responsavel_nome.strip(),
+            int(atribuido_por_id) if atribuido_por_id is not None else None,
+            ator_nome,
+            (motivo or "").strip(),
+            criado_em or agora_iso(),
+        ),
+    )
 
 
 def _sanitizar_nome_arquivo(filename: str) -> str:
@@ -105,7 +210,88 @@ def _salvar_pdf_disco(
     nome_seguro = _sanitizar_nome_arquivo(nome_original)
     destino = pasta / f"v{versao:03d}_{nome_seguro}"
     destino.write_bytes(pdf_bytes)
-    return str(destino.relative_to(settings.pdfs_dir))
+    return destino.relative_to(settings.pdfs_dir).as_posix()
+
+
+def _resolver_caminho_arquivo_salvo(settings: Settings, caminho_relativo: str) -> Path | None:
+    rel_posix = Path(caminho_relativo).as_posix()
+    if rel_posix.startswith("concluidos/"):
+        base = settings.concluidos_dir.resolve()
+        sub = rel_posix[len("concluidos/") :]
+    else:
+        base = settings.pdfs_dir.resolve()
+        sub = caminho_relativo
+    alvo = (base / sub).resolve()
+    if not alvo.is_relative_to(base):
+        return None
+    return alvo
+
+
+def _limpar_pdfs_antigos_disco(
+    settings: Settings,
+    processo_id: int,
+    *,
+    manter_caminho: Path | None = None,
+) -> None:
+    manter_res = manter_caminho.resolve() if manter_caminho is not None else None
+    base_pdfs = settings.pdfs_dir.resolve()
+    pasta_pdfs = (base_pdfs / f"proc_{processo_id}").resolve()
+    if pasta_pdfs.is_relative_to(base_pdfs) and pasta_pdfs.exists():
+        for arq in list(pasta_pdfs.iterdir()):
+            if manter_res is not None and arq.resolve() == manter_res:
+                continue
+            if arq.is_dir():
+                shutil.rmtree(arq, ignore_errors=True)
+            else:
+                arq.unlink(missing_ok=True)
+
+    base_conc = settings.concluidos_dir.resolve()
+    pasta_conc = (base_conc / f"proc_{processo_id}").resolve()
+    if pasta_conc.is_relative_to(base_conc) and pasta_conc.exists():
+        shutil.rmtree(pasta_conc, ignore_errors=True)
+
+
+def _mover_pdfs_processo(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    processo_id: int,
+    *,
+    para_concluidos: bool,
+) -> None:
+    settings.ensure_dirs()
+    origem_base = (settings.pdfs_dir if para_concluidos else settings.concluidos_dir).resolve()
+    destino_base = (settings.concluidos_dir if para_concluidos else settings.pdfs_dir).resolve()
+    pasta_origem = (origem_base / f"proc_{processo_id}").resolve()
+    pasta_destino = (destino_base / f"proc_{processo_id}").resolve()
+
+    if (
+        pasta_origem.is_relative_to(origem_base)
+        and pasta_destino.is_relative_to(destino_base)
+        and pasta_origem.exists()
+    ):
+        if not pasta_destino.exists():
+            shutil.move(str(pasta_origem), str(pasta_destino))
+        else:
+            for item in pasta_origem.iterdir():
+                shutil.move(str(item), str(pasta_destino / item.name))
+            pasta_origem.rmdir()
+
+    arqs = conn.execute(
+        "SELECT id, caminho_relativo FROM processo_arquivos WHERE processo_id = ?",
+        (processo_id,),
+    ).fetchall()
+    for r in arqs:
+        rel_posix = Path(str(r["caminho_relativo"])).as_posix().lstrip("/")
+        if rel_posix.startswith("concluidos/"):
+            rel_limpo = rel_posix[len("concluidos/") :]
+        else:
+            rel_limpo = rel_posix
+        novo_rel = f"concluidos/{rel_limpo}" if para_concluidos else rel_limpo
+        if novo_rel != r["caminho_relativo"]:
+            conn.execute(
+                "UPDATE processo_arquivos SET caminho_relativo = ? WHERE id = ?",
+                (novo_rel, int(r["id"])),
+            )
 
 
 def _validar_analista_destino(conn: sqlite3.Connection, responsavel_id: int) -> dict:
@@ -160,6 +346,32 @@ def _aplicar_atualizacao_processo_existente(
         dados_manuais.get("prioridade") or dados_extraidos.get("prioridade_sugerida") or "NORMAL"
     ).strip().upper()
     prioridade = prioridade_raw if prioridade_raw in PRIORIDADES else "NORMAL"
+
+    if dados_manuais.get("atualizar_hc") == "1" and str(dados_manuais.get("eh_hc") or "").strip().lower() in ("0", "false"):
+        novo_eh_hc = 0
+    else:
+        novo_eh_hc = (
+            1
+            if (
+                int(existente["eh_hc"] or 0) == 1
+                or bool(dados_extraidos.get("eh_hc"))
+                or _parse_bool_flag(dados_manuais.get("eh_hc"), False)
+            )
+            else 0
+        )
+    if novo_eh_hc == 1:
+        prioridade = "URGENTE"
+
+    origem_manual = _normalizar_origem_tipo(dados_manuais.get("origem_tipo"))
+    nova_origem_tipo = origem_manual or str(existente["origem_tipo"] or "")
+
+    origem_setor_raw = dados_manuais.get("origem_setor_id")
+    if origem_setor_raw not in (None, "", 0, "0"):
+        novo_origem_setor_id, novo_origem_setor_nome = _resolver_origem_setor(conn, origem_setor_raw)
+    else:
+        novo_origem_setor_id = existente["origem_setor_id"]
+        novo_origem_setor_nome = str(existente["origem_setor_nome"] or "")
+
     prazo_manual = _validar_prazo(dados_manuais.get("prazo"))
     prazo_final = prazo_manual or existente["prazo"] or (dados_extraidos.get("prazo_sugerido") or None)
     observacao = (dados_manuais.get("observacao") or "").strip()
@@ -173,12 +385,13 @@ def _aplicar_atualizacao_processo_existente(
     etiqueta_outros_texto = (dados_manuais.get("etiqueta_outros_texto") or "").strip()
 
     agora = agora_iso()
-    versao = int(
+    max_versao = int(
         conn.execute(
-            "SELECT COALESCE(MAX(versao), 0) + 1 FROM processo_arquivos WHERE processo_id = ?",
+            "SELECT COALESCE(MAX(versao), 0) FROM processo_arquivos WHERE processo_id = ?",
             (processo_id,),
         ).fetchone()[0]
     )
+    versao = max(max_versao, int(existente["qtd_entradas"] or 0)) + 1
     num_paginas = int(dados_extraidos.get("num_paginas") or 1)
     usou_ocr = bool(dados_extraidos.get("usou_ocr"))
     texto_ext = str(dados_extraidos.get("texto_extraido") or "")
@@ -186,6 +399,7 @@ def _aplicar_atualizacao_processo_existente(
     trecho_sug = str(dados_extraidos.get("trecho_sugerido") or "")
 
     caminho_rel = _salvar_pdf_disco(settings, processo_id, versao, nome_arquivo, pdf_bytes)
+    conn.execute("DELETE FROM processo_arquivos WHERE processo_id = ?", (processo_id,))
     conn.execute(
         """
         INSERT INTO processo_arquivos (
@@ -302,7 +516,11 @@ def _aplicar_atualizacao_processo_existente(
             resumo_gabinete = ?,
             trecho_sugerido = ?,
             unidade_atual = COALESCE(NULLIF(?, ''), unidade_atual),
-            prioridade = CASE WHEN ? != 'NORMAL' THEN ? ELSE prioridade END,
+            prioridade = CASE WHEN ? = 1 THEN 'URGENTE' WHEN ? != 'NORMAL' THEN ? ELSE prioridade END,
+            eh_hc = ?,
+            origem_tipo = ?,
+            origem_setor_id = ?,
+            origem_setor_nome = ?,
             prazo = ?,
             observacao_atual = CASE WHEN ? != '' THEN ? ELSE observacao_atual END,
             status = ?,
@@ -321,8 +539,13 @@ def _aplicar_atualizacao_processo_existente(
             resumo_efetivo,
             novo_trecho,
             unidade_atual,
+            novo_eh_hc,
             prioridade,
             prioridade,
+            novo_eh_hc,
+            nova_origem_tipo,
+            novo_origem_setor_id,
+            novo_origem_setor_nome,
             prazo_final,
             observacao,
             observacao,
@@ -341,6 +564,17 @@ def _aplicar_atualizacao_processo_existente(
     )
     if etiqueta_ids is not None:
         definir_etiquetas_processo(conn, processo_id, etiqueta_ids, etiqueta_outros_texto)
+
+    if novo_resp is not None and analista_manual is not None:
+        _registrar_historico_responsavel(
+            conn,
+            processo_id,
+            responsavel_id=novo_resp,
+            responsavel_nome=str(analista_manual["nome_completo"]),
+            atribuido_por_id=usuario_id,
+            motivo=f"Retorno / Atualização v{versao}",
+            criado_em=agora,
+        )
 
     registrar_auditoria(
         conn,
@@ -372,6 +606,11 @@ def _aplicar_atualizacao_processo_existente(
         )
 
     conn.commit()
+    _limpar_pdfs_antigos_disco(
+        settings,
+        processo_id,
+        manter_caminho=settings.pdfs_dir / caminho_rel,
+    )
     return {
         "arquivo": nome_arquivo,
         "processo_id": processo_id,
@@ -381,7 +620,9 @@ def _aplicar_atualizacao_processo_existente(
         "mantido_com_analista": em_andamento_com_analista and not responsavel_manual_id,
         "qtd_entradas": nova_qtd,
         "status": novo_status,
-        "prioridade": str(existente["prioridade"] if prioridade == "NORMAL" else prioridade),
+        "prioridade": "URGENTE" if novo_eh_hc == 1 else str(existente["prioridade"] if prioridade == "NORMAL" else prioridade),
+        "eh_hc": bool(novo_eh_hc),
+        "origem_tipo": nova_origem_tipo,
         "usou_ocr": usou_ocr,
         "pendente_confirmacao": False,
     }
@@ -449,6 +690,16 @@ def receber_pdfs(
 
         prioridade_raw = (dados_comuns.get("prioridade") or extraido.prioridade_sugerida or "NORMAL").strip().upper()
         prioridade = prioridade_raw if prioridade_raw in PRIORIDADES else "NORMAL"
+        if dados_comuns.get("atualizar_hc") == "1" and str(dados_comuns.get("eh_hc") or "").strip().lower() in ("0", "false"):
+            eh_hc = False
+        else:
+            eh_hc = _parse_bool_flag(dados_comuns.get("eh_hc"), default=extraido.eh_hc)
+        if eh_hc:
+            prioridade = "URGENTE"
+        origem_tipo = _normalizar_origem_tipo(dados_comuns.get("origem_tipo"))
+        origem_setor_id, origem_setor_nome = _resolver_origem_setor(
+            conn, dados_comuns.get("origem_setor_id")
+        )
 
         prazo_informado = _validar_prazo(dados_comuns.get("prazo"))
         prazo = prazo_informado if prazo_informado else (extraido.prazo_sugerido or None)
@@ -481,6 +732,7 @@ def receber_pdfs(
                 "prioridade_sugerida": extraido.prioridade_sugerida,
                 "prazo_sugerido": extraido.prazo_sugerido,
                 "trecho_sugerido": extraido.trecho_sugerido,
+                "eh_hc": extraido.eh_hc,
                 "texto_extraido": extraido.texto_extraido,
                 "num_paginas": extraido.num_paginas,
                 "usou_ocr": extraido.usou_ocr,
@@ -551,11 +803,12 @@ def receber_pdfs(
             INSERT INTO processos (
                 nup, nup_digitos, assunto, resumo_gabinete, etiqueta_outros_texto,
                 trecho_sugerido, categoria_interna, interessado, orgao_origem,
-                unidade_atual, nivel_acesso, prioridade, status, prazo,
+                unidade_atual, nivel_acesso, prioridade, eh_hc, origem_tipo,
+                origem_setor_id, origem_setor_nome, status, prazo,
                 responsavel_id, ultimo_responsavel_id, criado_por_id,
                 qtd_entradas, foi_retorno, data_abertura_suite, texto_extraido,
                 usou_ocr, observacao_atual, criado_em, atualizado_em, distribuido_em
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 nup,
@@ -570,6 +823,10 @@ def receber_pdfs(
                 unidade_atual,
                 nivel_acesso,
                 prioridade,
+                1 if eh_hc else 0,
+                origem_tipo,
+                origem_setor_id,
+                origem_setor_nome,
                 status_inicial,
                 prazo,
                 responsavel_id,
@@ -627,6 +884,15 @@ def receber_pdfs(
         )
         if responsavel_id and analista_destino:
             desc_notif = resumo_gabinete or assunto
+            _registrar_historico_responsavel(
+                conn,
+                processo_id,
+                responsavel_id=responsavel_id,
+                responsavel_nome=str(analista_destino["nome_completo"]),
+                atribuido_por_id=usuario_id,
+                motivo=observacao or "Distribuição inicial",
+                criado_em=agora,
+            )
             registrar_auditoria(
                 conn,
                 processo_id,
@@ -727,6 +993,9 @@ def distribuir_ou_reatribuir_processo(
     etiqueta_ids: list[int] | None = None,
     etiqueta_outros_texto: str | None = None,
     prioridade: str | None = None,
+    eh_hc: bool | None = None,
+    origem_tipo: str | None = None,
+    origem_setor_id: int | None = None,
     prazo: str | None = None,
     assunto: str | None = None,
     categoria_interna: str | None = None,
@@ -761,6 +1030,19 @@ def distribuir_ou_reatribuir_processo(
             raise ValueError(f"Prioridade inválida: {prioridade}")
         nova_prioridade = p_up
 
+    novo_eh_hc = (1 if eh_hc else 0) if eh_hc is not None else int(proc["eh_hc"] or 0)
+    if novo_eh_hc == 1:
+        nova_prioridade = "URGENTE"
+
+    origem_informada = _normalizar_origem_tipo(origem_tipo) if origem_tipo is not None else ""
+    nova_origem_tipo = origem_informada if origem_informada else str(proc["origem_tipo"] or "")
+
+    if origem_setor_id is not None:
+        novo_origem_setor_id, novo_origem_setor_nome = _resolver_origem_setor(conn, origem_setor_id)
+    else:
+        novo_origem_setor_id = proc["origem_setor_id"]
+        novo_origem_setor_nome = str(proc["origem_setor_nome"] or "")
+
     novo_prazo = proc["prazo"]
     if prazo is not None:
         novo_prazo = _validar_prazo(prazo)
@@ -787,6 +1069,10 @@ def distribuir_ou_reatribuir_processo(
             orgao_origem = ?,
             nivel_acesso = ?,
             prioridade = ?,
+            eh_hc = ?,
+            origem_tipo = ?,
+            origem_setor_id = ?,
+            origem_setor_nome = ?,
             prazo = ?,
             observacao_atual = ?,
             responsavel_id = ?,
@@ -805,6 +1091,10 @@ def distribuir_ou_reatribuir_processo(
             novo_orgao,
             novo_nivel,
             nova_prioridade,
+            novo_eh_hc,
+            nova_origem_tipo,
+            novo_origem_setor_id,
+            novo_origem_setor_nome,
             novo_prazo,
             nova_obs,
             responsavel_id,
@@ -836,12 +1126,24 @@ def distribuir_ou_reatribuir_processo(
         if foi_reatribuicao
         else f"Distribuído para {analista['nome_completo']}"
     )
-    if nova_prioridade == "URGENTE":
+    if novo_eh_hc == 1:
+        resumo += " [HC]"
+    elif nova_prioridade == "URGENTE":
         resumo += " [URGENTE]"
     if novo_prazo:
         resumo += f" (Prazo: {novo_prazo})"
     if obs_limpa:
         resumo += f" — Obs.: {obs_limpa}"
+
+    _registrar_historico_responsavel(
+        conn,
+        processo_id,
+        responsavel_id=responsavel_id,
+        responsavel_nome=str(analista["nome_completo"]),
+        atribuido_por_id=ator_id,
+        motivo=obs_limpa or ("Reatribuição" if foi_reatribuicao else "Distribuição"),
+        criado_em=agora,
+    )
 
     registrar_auditoria(
         conn,
@@ -887,6 +1189,9 @@ def distribuir_ou_reatribuir_processo(
                 prioridade="NORMAL",
             )
 
+    if proc["status"] == "CONCLUIDO" and novo_status != "CONCLUIDO":
+        _mover_pdfs_processo(conn, settings, processo_id, para_concluidos=False)
+
     conn.commit()
     return obter_processo_detalhe(conn, processo_id) or {}
 
@@ -902,6 +1207,7 @@ def atualizar_andamento_analista(
     ator: dict,
     novo_status: str | None = None,
     observacao: str | None = None,
+    settings: Settings | None = None,
 ) -> None:
     if not usuario_pode_acessar_processo(conn, ator, processo_id):
         raise PermissionError("Sem permissão para alterar este processo.")
@@ -935,6 +1241,11 @@ def atualizar_andamento_analista(
     )
 
     if novo_status and status_final != proc["status"]:
+        if settings is not None:
+            if status_final == "CONCLUIDO":
+                _mover_pdfs_processo(conn, settings, processo_id, para_concluidos=True)
+            elif proc["status"] == "CONCLUIDO":
+                _mover_pdfs_processo(conn, settings, processo_id, para_concluidos=False)
         resumo_st = f"Status alterado para {STATUS_LABELS.get(status_final, status_final)}"
         if obs_limpa:
             resumo_st += f" — {obs_limpa}"
@@ -1014,15 +1325,24 @@ def buscar_processos(
     prazo_filtro: str = "",
     ordem: str = "",
     apenas_abertos: bool = False,
+    excluir_concluidos: bool = False,
     apenas_atrasados: bool = False,
     apenas_retornos: bool = False,
     apenas_urgentes: bool = False,
+    apenas_hc: bool = False,
+    origem_tipo: str = "",
+    origem_setor_id: int | None = None,
     limite: int = 150,
 ) -> list[dict]:
     where: list[str] = ["1=1"]
     params: list[object] = []
     hoje_dt = agora_local().date()
     hoje = hoje_dt.isoformat()
+    deve_excluir_conc = bool(
+        excluir_concluidos
+        and not (status and status in STATUS_LISTA)
+        and not apenas_abertos
+    )
 
     q_limpa = q.strip()
     match_info: dict[int, tuple[float, str, str]] = {}
@@ -1035,14 +1355,16 @@ def buscar_processos(
         digitos = re.sub(r"\D", "", q_limpa)
 
         if fts_q:
+            fts_filtro_conc = " AND p.status != 'CONCLUIDO'" if deve_excluir_conc else ""
             fts_rows = conn.execute(
-                """
+                f"""
                 SELECT
-                    rowid AS id,
+                    f.rowid AS id,
                     bm25(processos_fts, 20.0, 20.0, 12.0, 8.0, 6.0, 4.0, 4.0, 3.0, 2.0, 1.0) AS score,
                     snippet(processos_fts, -1, '[[H]]', '[[/H]]', '…', 16) AS snip
-                FROM processos_fts
-                WHERE processos_fts MATCH ?
+                FROM processos_fts f
+                JOIN processos p ON p.id = f.rowid
+                WHERE processos_fts MATCH ?{fts_filtro_conc}
                 ORDER BY score ASC
                 LIMIT 300
                 """,
@@ -1056,8 +1378,9 @@ def buscar_processos(
                 )
 
         if len(digitos) >= 3:
+            dig_filtro_conc = " AND status != 'CONCLUIDO'" if deve_excluir_conc else ""
             dig_rows = conn.execute(
-                "SELECT id, nup FROM processos WHERE nup_digitos LIKE ? LIMIT 100",
+                f"SELECT id, nup FROM processos WHERE nup_digitos LIKE ?{dig_filtro_conc} LIMIT 100",
                 (f"%{digitos}%",),
             ).fetchall()
             for r in dig_rows:
@@ -1067,14 +1390,15 @@ def buscar_processos(
 
         if not match_info and len(q_limpa) >= 3:
             like_arg = f"%{q_limpa}%"
+            fb_filtro_conc = " AND status != 'CONCLUIDO'" if deve_excluir_conc else ""
             fb_rows = conn.execute(
-                """
+                f"""
                 SELECT id, resumo_gabinete, interessado, assunto
                 FROM processos
-                WHERE resumo_gabinete LIKE ?
+                WHERE (resumo_gabinete LIKE ?
                    OR interessado LIKE ?
                    OR assunto LIKE ?
-                   OR etiqueta_outros_texto LIKE ?
+                   OR etiqueta_outros_texto LIKE ?){fb_filtro_conc}
                 LIMIT 100
                 """,
                 (like_arg, like_arg, like_arg, like_arg),
@@ -1095,6 +1419,8 @@ def buscar_processos(
         params.append(status)
     elif apenas_abertos:
         where.append("p.status IN ('NA_FILA', 'EM_ANALISE', 'AGUARDANDO_RETORNO')")
+    elif deve_excluir_conc:
+        where.append("p.status != 'CONCLUIDO'")
 
     if prioridade and prioridade in PRIORIDADES:
         where.append("p.prioridade = ?")
@@ -1152,11 +1478,24 @@ def buscar_processos(
     if apenas_urgentes:
         where.append("p.prioridade = 'URGENTE'")
 
+    if apenas_hc:
+        where.append("p.eh_hc = 1")
+
+    origem_norm = _normalizar_origem_tipo(origem_tipo)
+    if origem_norm:
+        where.append("p.origem_tipo = ?")
+        params.append(origem_norm)
+
+    if origem_setor_id is not None:
+        where.append("p.origem_setor_id = ?")
+        params.append(int(origem_setor_id))
+
     ordem_efetiva = (ordem or ("relevancia" if q_limpa else "prioridade")).strip().lower()
     if ordem_efetiva == "recentes":
         order_sql = "p.criado_em DESC, p.id DESC"
     elif ordem_efetiva == "prazo":
         order_sql = """
+            p.eh_hc DESC,
             CASE WHEN p.prazo IS NULL OR p.prazo = '' THEN 1 ELSE 0 END ASC,
             p.prazo ASC,
             CASE p.prioridade WHEN 'URGENTE' THEN 0 WHEN 'ALTA' THEN 1 ELSE 2 END ASC,
@@ -1164,6 +1503,7 @@ def buscar_processos(
         """
     else:
         order_sql = """
+            p.eh_hc DESC,
             CASE p.prioridade WHEN 'URGENTE' THEN 0 WHEN 'ALTA' THEN 1 ELSE 2 END ASC,
             CASE WHEN p.prazo IS NULL OR p.prazo = '' THEN 1 ELSE 0 END ASC,
             p.prazo ASC,
@@ -1175,7 +1515,8 @@ def buscar_processos(
         SELECT
             p.id, p.nup, p.nup_digitos, p.assunto, p.resumo_gabinete,
             p.etiqueta_outros_texto, p.trecho_sugerido, p.categoria_interna, p.interessado,
-            p.orgao_origem, p.unidade_atual, p.nivel_acesso, p.prioridade, p.status,
+            p.orgao_origem, p.origem_setor_id, p.origem_setor_nome,
+            p.unidade_atual, p.nivel_acesso, p.prioridade, p.eh_hc, p.origem_tipo, p.status,
             p.prazo, p.responsavel_id, p.ultimo_responsavel_id, p.qtd_entradas,
             p.foi_retorno, p.data_abertura_suite, p.usou_ocr, p.observacao_atual,
             p.texto_extraido, p.criado_em, p.atualizado_em, p.distribuido_em, p.concluido_em,
@@ -1217,6 +1558,7 @@ def buscar_processos(
         itens.sort(
             key=lambda it: (
                 float(it["score_relevancia"]),
+                0 if it.get("eh_hc") else 1,
                 prio_rank.get(str(it["prioridade"]), 2),
                 0 if it["prazo"] else 1,
                 str(it["prazo"] or ""),
@@ -1450,7 +1792,7 @@ def buscar_processos_semelhantes(
         f"""
         SELECT
             p.id, p.nup, p.resumo_gabinete, p.assunto, p.interessado, p.trecho_sugerido,
-            p.categoria_interna, p.status, p.prioridade, p.prazo, p.responsavel_id,
+            p.categoria_interna, p.status, p.prioridade, p.eh_hc, p.origem_tipo, p.prazo, p.responsavel_id,
             COALESCE(r.nome_completo, '') AS responsavel_nome
         FROM processos p
         LEFT JOIN usuarios r ON r.id = p.responsavel_id
@@ -1512,6 +1854,8 @@ def buscar_processos_semelhantes(
             "status": str(r["status"]),
             "status_label": STATUS_LABELS.get(str(r["status"]), str(r["status"])),
             "prioridade": str(r["prioridade"]),
+            "eh_hc": bool(r["eh_hc"]),
+            "origem_tipo": str(r["origem_tipo"] or ""),
             "prazo": r["prazo"],
             "responsavel_id": int(r["responsavel_id"]) if r["responsavel_id"] is not None else None,
             "responsavel_nome": str(r["responsavel_nome"] or ""),
@@ -1579,8 +1923,20 @@ def obter_processo_detalhe(conn: sqlite3.Connection, processo_id: int) -> dict |
         (processo_id,),
     ).fetchall()
 
+    resp_hist = conn.execute(
+        """
+        SELECT h.*, u.nome_completo AS usuario_atual_nome
+        FROM processo_responsaveis_historico h
+        LEFT JOIN usuarios u ON u.id = h.responsavel_id
+        WHERE h.processo_id = ?
+        ORDER BY h.id ASC
+        """,
+        (processo_id,),
+    ).fetchall()
+
     proc["arquivos"] = [dict(a) for a in arquivos]
     proc["historico"] = [dict(h) for h in historico]
+    proc["historico_responsaveis"] = [dict(r) for r in resp_hist]
     proc["etiquetas"] = obter_etiquetas_processo(conn, processo_id)
     proc["relacionados"] = listar_processos_relacionados(conn, processo_id)
     proc["despacho_ativo"] = obter_despacho_ativo_processo(conn, processo_id)
@@ -1604,9 +1960,8 @@ def obter_arquivo_processo(
     if row is None:
         return None
 
-    base = settings.pdfs_dir.resolve()
-    alvo = (base / row["caminho_relativo"]).resolve()
-    if not alvo.is_relative_to(base) or not alvo.exists():
+    alvo = _resolver_caminho_arquivo_salvo(settings, str(row["caminho_relativo"]))
+    if alvo is None or not alvo.exists():
         return None
     return dict(row), alvo
 
@@ -1614,21 +1969,30 @@ def obter_arquivo_processo(
 def obter_resumo_painel(conn: sqlite3.Connection) -> dict:
     hoje_dt = agora_local().date()
     hoje = hoje_dt.isoformat()
+    mes_atual = hoje[:7]
     em_48h = (hoje_dt + timedelta(days=2)).isoformat()
     row = conn.execute(
         """
         SELECT
+            COUNT(*) AS total_processos,
+            SUM(CASE WHEN status != 'CONCLUIDO' THEN 1 ELSE 0 END) AS total_abertos,
+            SUM(CASE WHEN status = 'CONCLUIDO' THEN 1 ELSE 0 END) AS total_concluidos,
             SUM(CASE WHEN status = 'AGUARDANDO_DISTRIBUICAO' THEN 1 ELSE 0 END) AS aguardando_distribuicao,
             SUM(CASE WHEN status IN ('NA_FILA', 'EM_ANALISE', 'AGUARDANDO_RETORNO') THEN 1 ELSE 0 END) AS em_andamento,
             SUM(CASE WHEN status != 'CONCLUIDO' AND prioridade = 'URGENTE' THEN 1 ELSE 0 END) AS urgentes_abertos,
+            SUM(CASE WHEN status != 'CONCLUIDO' AND eh_hc = 1 THEN 1 ELSE 0 END) AS hc_abertos,
             SUM(CASE WHEN status != 'CONCLUIDO' AND prazo IS NOT NULL AND prazo != '' AND prazo < ? THEN 1 ELSE 0 END) AS atrasados,
             SUM(CASE WHEN status != 'CONCLUIDO' AND prazo IS NOT NULL AND prazo != '' AND prazo >= ? AND prazo <= ? THEN 1 ELSE 0 END) AS vencendo_48h,
             SUM(CASE WHEN substr(criado_em, 1, 10) = ? THEN 1 ELSE 0 END) AS entradas_hoje,
             SUM(CASE WHEN status = 'CONCLUIDO' AND substr(COALESCE(concluido_em, ''), 1, 10) = ? THEN 1 ELSE 0 END) AS concluidos_hoje,
+            SUM(CASE WHEN substr(criado_em, 1, 7) = ? THEN 1 ELSE 0 END) AS entradas_mes,
+            SUM(CASE WHEN status = 'CONCLUIDO' AND substr(COALESCE(concluido_em, ''), 1, 7) = ? THEN 1 ELSE 0 END) AS concluidos_mes,
+            SUM(CASE WHEN substr(criado_em, 1, 7) = ? AND origem_tipo = 'INTERNA' THEN 1 ELSE 0 END) AS internas_mes,
+            SUM(CASE WHEN substr(criado_em, 1, 7) = ? AND origem_tipo = 'EXTERNA' THEN 1 ELSE 0 END) AS externas_mes,
             SUM(CASE WHEN status != 'CONCLUIDO' AND foi_retorno = 1 THEN 1 ELSE 0 END) AS retornos_abertos
         FROM processos
         """,
-        (hoje, hoje, em_48h, hoje, hoje),
+        (hoje, hoje, em_48h, hoje, hoje, mes_atual, mes_atual, mes_atual, mes_atual),
     ).fetchone()
     resumo = {k: int(row[k] or 0) for k in row.keys()} if row else {}
     desp_row = conn.execute(
@@ -1797,7 +2161,8 @@ def excluir_processo(
             (processo_id,),
         ).fetchall()
     ]
-    pasta_pdf = settings.pdfs_dir.resolve() / f"proc_{processo_id}"
+    pasta_pdf = (settings.pdfs_dir.resolve() / f"proc_{processo_id}").resolve()
+    pasta_conc = (settings.concluidos_dir.resolve() / f"proc_{processo_id}").resolve()
     nup = str(proc["nup"])
 
     conn.execute("DELETE FROM processos_fts WHERE rowid = ?", (processo_id,))
@@ -1816,6 +2181,8 @@ def excluir_processo(
 
     if pasta_pdf.is_relative_to(settings.pdfs_dir.resolve()) and pasta_pdf.exists():
         shutil.rmtree(pasta_pdf, ignore_errors=True)
+    if pasta_conc.is_relative_to(settings.concluidos_dir.resolve()) and pasta_conc.exists():
+        shutil.rmtree(pasta_conc, ignore_errors=True)
     for nome_temp in pendentes_temp:
         try:
             caminho_temp = _resolver_caminho_pendente(settings, nome_temp)

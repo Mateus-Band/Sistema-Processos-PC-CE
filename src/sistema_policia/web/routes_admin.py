@@ -393,7 +393,7 @@ def admin_alternar_modo_edicao(
 
     if destino.startswith("/admin") or destino.startswith("/triagem"):
         destino = "/painel"
-    resp = redirect_com_flash(destino, "sucesso", "Modo Consulta ativado (visão limpa).")
+    resp = redirect_com_flash(destino, "sucesso", "Modo Consulta ativado.")
     resp.delete_cookie(COOKIE_ADMIN_EDIT)
     return resp
 

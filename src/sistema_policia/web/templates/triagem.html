@@ -44,8 +44,8 @@
 <details class="card upload-drawer" {% if not fila_triagem %}open{% endif %}>
   <summary>+ Novo PDF / Entrada Unitária ou em Lote</summary>
   <div class="tab-bar" role="tablist" style="margin-top:12px;">
-    <button type="button" class="tab-btn active" data-tab-target="painel-unitario">1. Entrada Unitária (1 PDF com resumo obrigatório)</button>
-    <button type="button" class="tab-btn" data-tab-target="painel-lote">2. Entrada em Lote (vários PDFs para catalogar na fila)</button>
+    <button type="button" class="tab-btn active" data-tab-target="painel-unitario">Entrada Unitária</button>
+    <button type="button" class="tab-btn" data-tab-target="painel-lote">Entrada em Lote</button>
   </div>
 
   <!-- MODO UNITÁRIO (1 PDF em 1 passo com prévia imediata) -->
@@ -81,7 +81,7 @@
 
           <div class="form-grid">
             <div>
-              <label for="unit_nup">NUP (lido automaticamente ou manual)</label>
+              <label for="unit_nup">NUP</label>
               <input type="text" id="unit_nup" name="nup_manual" placeholder="Ex: 10051.012345/2026-01">
             </div>
             <div>
@@ -90,12 +90,39 @@
                 <option value="">Usar prioridade lida do PDF</option>
                 <option value="NORMAL">Normal</option>
                 <option value="ALTA">Alta</option>
-                <option value="URGENTE">Urgente (Fura-fila)</option>
+                <option value="URGENTE">Urgente</option>
               </select>
+              <label class="hc-toggle-box" style="margin-top:6px;">
+                <input type="checkbox" id="unit_eh_hc" name="eh_hc" value="1" data-hc-prio-target="unit_prioridade">
+                <span>Habeas Corpus (HC)</span>
+              </label>
+              <span id="unit-hc-detected-hint" class="badge badge-hc" style="display:none;margin-top:4px;">HC detectado no PDF</span>
             </div>
             <div class="full">
-              <label for="unit_assunto_suite">Assunto original no Suite (referência)</label>
+              <label for="unit_assunto_suite">Assunto no Suite</label>
               <input type="text" id="unit_assunto_suite" readonly placeholder="Preenchido automaticamente ao ler o PDF" style="background:var(--surface-alt);">
+            </div>
+            <div class="full">
+              <label>Tipo de Demanda *</label>
+              <div class="segmented-toggle" role="radiogroup" aria-label="Tipo de demanda">
+                <label class="segmented-opt opt-interna">
+                  <input type="radio" name="origem_tipo" id="unit_origem_interna" value="INTERNA" required>
+                  <span>Demanda Interna</span>
+                </label>
+                <label class="segmented-opt opt-externa">
+                  <input type="radio" name="origem_tipo" id="unit_origem_externa" value="EXTERNA">
+                  <span>Demanda Externa</span>
+                </label>
+              </div>
+            </div>
+            <div class="full">
+              <label for="unit_origem_setor_id">Origem (Setor) *</label>
+              <select id="unit_origem_setor_id" name="origem_setor_id" required>
+                <option value="">-- Selecione o setor de origem --</option>
+                {% for s in setores %}
+                <option value="{{ s.id }}">{{ s.nome }}{% if s.sigla %} ({{ s.sigla }}){% endif %}</option>
+                {% endfor %}
+              </select>
             </div>
             <div class="full">
               <div class="page-header" style="margin-bottom:4px;">
@@ -120,24 +147,23 @@
               </div>
             </div>
             <div>
-              <label for="unit_prazo">Prazo (automático do Suite se houver, editável)</label>
+              <label for="unit_prazo">Prazo</label>
               <div class="date-br-wrap">
                 <input type="text" class="input-data-br" id="unit_prazo" name="prazo_manual" placeholder="dd/mm/aaaa" maxlength="10" inputmode="numeric" autocomplete="off">
                 <button type="button" class="btn btn-secondary btn-sm btn-date-picker" data-date-for="unit_prazo" title="Escolher no calendário">Cal.</button>
                 <input type="date" class="date-native-hidden" data-date-sync="unit_prazo" tabindex="-1" aria-hidden="true">
               </div>
               <div class="btn-row" style="margin-top:4px;">
-                <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="unit_prazo" data-prazo-dias="2">+2d</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="unit_prazo" data-prazo-dias="3">+3d</button>
                 <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="unit_prazo" data-prazo-dias="5">+5d</button>
                 <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="unit_prazo" data-prazo-dias="10">+10d</button>
-                <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="unit_prazo" data-prazo-dias="15">+15d</button>
               </div>
             </div>
             <div>
               <label for="responsavel_id_upload">Responsável pela Análise</label>
               <div class="btn-row">
                 <select id="responsavel_id_upload" name="responsavel_id" style="flex:1;">
-                  <option value="">Enviar para fila de catalogação (decidir depois)</option>
+                  <option value="">Deixar na fila de triagem</option>
                   {% for a in carga %}
                   <option value="{{ a.id }}">{{ a.nome_completo }}{% if a.papel == 'ADMIN' %} (ADM){% endif %} ({{ a.total_abertos }} abertos{% if a.disponibilidade != 'ATIVO' %} - {{ a.disponibilidade }}{% endif %})</option>
                   {% endfor %}
@@ -154,7 +180,7 @@
           </div>
 
           <div class="btn-row" style="margin-top:12px;">
-            <button type="submit" id="btn-unitario-submit" class="btn btn-ok">Catalogar PDF (e Distribuir se selecionado)</button>
+            <button type="submit" id="btn-unitario-submit" class="btn btn-ok">Catalogar Processo</button>
             <button type="button" id="btn-unitario-limpar" class="btn btn-secondary">Limpar / Cancelar PDF</button>
           </div>
           <div id="unit-semelhantes-box" class="similar-box" style="display:none;margin-top:12px;"></div>
@@ -190,7 +216,9 @@
       <a href="/triagem?processo_id={{ item.id }}" class="fila-item {% if selecionado and selecionado.id == item.id %}ativo{% endif %}">
         <div>
           <strong>{{ item.nup }}</strong>
+          {% if item.eh_hc %}<span class="badge badge-hc">HC</span>{% endif %}
           {% if item.prioridade == 'URGENTE' %}<span class="badge badge-urgente">URGENTE</span>{% endif %}
+          {% if item.origem_tipo %}<span class="badge badge-demanda-{{ item.origem_tipo|lower }}">{{ origem_tipo_labels.get(item.origem_tipo, item.origem_tipo) }}</span>{% endif %}
           {% if item.foi_retorno %}<span class="badge badge-retorno">Retorno {{ item.qtd_entradas }}ª</span>{% endif %}
           {% if not item.resumo_gabinete %}<span class="badge badge-warn">Pendente de resumo</span>{% endif %}
         </div>
@@ -249,11 +277,34 @@
 
     <form method="post" action="/triagem/processos/{{ selecionado.id }}/distribuir" id="form-distribuir">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="atualizar_hc" value="1">
       <div id="dist-relacionados-inputs"></div>
       <div class="form-grid">
         <div class="full">
+          <label>Tipo de Demanda *</label>
+          <div class="segmented-toggle" role="radiogroup" aria-label="Tipo de demanda">
+            <label class="segmented-opt opt-interna">
+              <input type="radio" name="origem_tipo" id="dist_origem_interna" value="INTERNA" {% if selecionado.origem_tipo == 'INTERNA' %}checked{% endif %} required>
+              <span>Demanda Interna</span>
+            </label>
+            <label class="segmented-opt opt-externa">
+              <input type="radio" name="origem_tipo" id="dist_origem_externa" value="EXTERNA" {% if selecionado.origem_tipo == 'EXTERNA' %}checked{% endif %}>
+              <span>Demanda Externa</span>
+            </label>
+          </div>
+        </div>
+        <div class="full">
+          <label for="origem_setor_dist">Origem (Setor) *</label>
+          <select id="origem_setor_dist" name="origem_setor_id" required>
+            <option value="">-- Selecione o setor de origem --</option>
+            {% for s in setores %}
+            <option value="{{ s.id }}" {% if selecionado.origem_setor_id == s.id %}selected{% endif %}>{{ s.nome }}{% if s.sigla %} ({{ s.sigla }}){% endif %}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="full">
           <div class="page-header" style="margin-bottom:4px;">
-            <label for="resumo_dist" style="margin:0;">Resumo / Descrição do Gabinete * (obrigatório para busca)</label>
+            <label for="resumo_dist" style="margin:0;">Resumo / Descrição *</label>
             {% if selecionado.trecho_sugerido %}
             <button type="button" id="btn-usar-trecho-dist" class="btn btn-secondary btn-sm" data-trecho="{{ selecionado.trecho_sugerido }}">
               Usar trecho do PDF como base
@@ -305,26 +356,29 @@
           <select id="prioridade_dist" name="prioridade">
             <option value="NORMAL" {% if selecionado.prioridade == 'NORMAL' %}selected{% endif %}>Normal</option>
             <option value="ALTA" {% if selecionado.prioridade == 'ALTA' %}selected{% endif %}>Alta</option>
-            <option value="URGENTE" {% if selecionado.prioridade == 'URGENTE' %}selected{% endif %}>Urgente (Fura-fila)</option>
+            <option value="URGENTE" {% if selecionado.prioridade == 'URGENTE' %}selected{% endif %}>Urgente</option>
           </select>
+          <label class="hc-toggle-box" style="margin-top:6px;">
+            <input type="checkbox" id="dist_eh_hc" name="eh_hc" value="1" data-hc-prio-target="prioridade_dist" {% if selecionado.eh_hc %}checked{% endif %}>
+            <span>Habeas Corpus (HC)</span>
+          </label>
         </div>
         <div>
-          <label for="prazo_dist">Prazo (editável)</label>
+          <label for="prazo_dist">Prazo</label>
           <div class="date-br-wrap">
             <input type="text" class="input-data-br" id="prazo_dist" name="prazo" value="{{ selecionado.prazo|data_input_br }}" placeholder="dd/mm/aaaa" maxlength="10" inputmode="numeric" autocomplete="off">
             <button type="button" class="btn btn-secondary btn-sm btn-date-picker" data-date-for="prazo_dist" title="Escolher no calendário">Cal.</button>
             <input type="date" class="date-native-hidden" data-date-sync="prazo_dist" value="{{ selecionado.prazo or '' }}" tabindex="-1" aria-hidden="true">
           </div>
           <div class="btn-row" style="margin-top:4px;">
-            <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="prazo_dist" data-prazo-dias="2">+2d</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="prazo_dist" data-prazo-dias="3">+3d</button>
             <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="prazo_dist" data-prazo-dias="5">+5d</button>
             <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="prazo_dist" data-prazo-dias="10">+10d</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-prazo-target="prazo_dist" data-prazo-dias="15">+15d</button>
           </div>
         </div>
 
         <div class="full">
-          <label for="responsavel_id_dist">Responsável (escolha manual)</label>
+          <label for="responsavel_id_dist">Responsável</label>
           <div class="btn-row">
             <select id="responsavel_id_dist" name="responsavel_id" required style="flex:1;">
               <option value="">-- Selecione o responsável --</option>

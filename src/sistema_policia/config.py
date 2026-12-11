@@ -62,6 +62,10 @@ class Settings:
         return self.data_dir / "pdfs"
 
     @property
+    def concluidos_dir(self) -> Path:
+        return self.data_dir / "concluidos"
+
+    @property
     def backups_dir(self) -> Path:
         return self.data_dir / "backups"
 
@@ -80,6 +84,7 @@ class Settings:
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.pdfs_dir.mkdir(parents=True, exist_ok=True)
+        self.concluidos_dir.mkdir(parents=True, exist_ok=True)
         self.backups_dir.mkdir(parents=True, exist_ok=True)
         self.pendentes_dir.mkdir(parents=True, exist_ok=True)
 
